@@ -1,5 +1,13 @@
 # T02c2 — Short background and screen-off persistence check
 
+**Current preparation — 2026-11-29:** owner approved adapting this plan in OpenSpec
+for a later trainer session. Use the [current runbook](../../../openspec/changes/verify-live-background-acquisition/runbook.md)
+and [B01–B06 evidence record](../../../openspec/changes/verify-live-background-acquisition/evidence.md).
+Hardware remains NOT RUN; preparation does not itself lift the earlier execution
+deferral. The current live behavior contract is [live-acquisition](../../../openspec/specs/live-acquisition/spec.md).
+Earlier version/no-field/Idle-row assumptions below are historical; keep their
+approvals/evidence unchanged. No device action was performed by this update.
+
 Status: **DEFERRED by owner on 2026-11-12; NOT RUN.** Markdown search on 2026-11-12 found only the historical unused-ID-search mention in T03e2, no T02c2 task or reservation. This document reserves T02c2 as a short verification-only subdivision of T02c. No new application behavior or dependency exception.
 
 ## Goal and dependencies

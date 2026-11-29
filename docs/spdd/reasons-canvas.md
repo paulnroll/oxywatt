@@ -7,6 +7,12 @@ intent and evidence. Other areas remain authoritative here until migrated.
 OpenSpec tooling is pinned through the project npm manifest/lockfile with ignored
 dependencies; agent integration is optional. See the capability map setup.
 
+**Live preparation — 2026-11-29:** live acquisition behavior is now maintained in
+[OpenSpec](../../openspec/specs/live-acquisition/spec.md); original T02/T03 entries
+remain design/evidence history. The [T02c2 runbook](../../openspec/changes/verify-live-background-acquisition/runbook.md)
+is prepared for a later owner-operated test; B01–B06 remain NOT RUN. Separate CI
+validation checks specification structure, not live reliability.
+
 Status: the owner approved the source-neutral architecture, T01a–T01c and T02a/T02b. The simulation-first architecture, T01d and T01e are owner-approved (2026-11-11); other implementation packages remain gated. Updated 2026-11-11. Owner decisions D01–D03 constrain all future slices. This is the maintained engineering prompt; linked documents expand it without creating competing requirements.
 
 Method: [Structured-Prompt-Driven Development, Thoughtworks authors on martinfowler.com](https://martinfowler.com/articles/structured-prompt-driven/). We adopt its REASONS structure and synchronization; specific engineering choices below belong to OxyWatt. [Open Mercato spec workflow](https://github.com/open-mercato/skills/blob/main/skills/om-spec-writing/SKILL.md) informs skeleton/review/phasing, not Android implementation rules.

@@ -39,6 +39,16 @@ Use `./gradlew spotlessApply` to format Kotlin and Gradle Kotlin DSL, and `./gra
 
 `./gradlew check --console=plain` runs formatting and JVM core checks; `:core:check` also includes formatting. GitHub Actions runs an explicit formatting step followed by JVM core checks and `:core:build` (including the JAR) on every push and pull request, using Temurin JDK 25. CI reports formatting errors without modifying files and uploads available HTML/XML test reports, including on failure. See [formatting/CI task](docs/spdd/tasks/t01a-formatting-ci.md).
 
+## Defensive security review
+
+Run `npm run security:review` to check for the local review skill and print an example prompt. Open this checkout in Codex and enter:
+
+```text
+$oxywatt-security-review Review the current diff for exposure of private ride data.
+```
+
+You can also specify FIT fixtures, Android component permissions, APK contents, CI, or signing. The skill lives at `.agents/skills/oxywatt-security-review/SKILL.md`. The npm command provides usage instructions. Codex runs the review. The skill is local to this checkout and is omitted from Git, so a fresh clone requires its own local copy.
+
 ## Developer FIT replay
 
 [T01e instructions and evidence](docs/spdd/tasks/t01e-fit-replay.md) cover strict FIT export and virtual replay. Personal inputs and decoded projections remain under ignored `fixtures/private/`; public CI verifies a generated synthetic fixture with fitdecode 0.11.0. The JVM private-file replay is opt-in.

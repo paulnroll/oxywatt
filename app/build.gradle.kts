@@ -1,3 +1,4 @@
+import groovy.json.JsonSlurper
 import java.util.zip.ZipFile
 
 plugins { id("com.android.application") }
@@ -182,11 +183,11 @@ val prepareSyntheticPreviewAssets by
         }
         into(layout.buildDirectory.dir("syntheticPreviewAssets"))
         doFirst {
-            check(
-                file("../core/src/test/resources/fit-scenario/manifest.json")
-                    .readText()
-                    .contains("generated-synthetic-v1")
-            )
+            val manifest = file("../core/src/test/resources/fit-scenario/manifest.json")
+            val metadata = JsonSlurper().parse(manifest) as? Map<*, *>
+            check(metadata?.get("provenance") == "generated-synthetic-v1") {
+                "Preview FIT assets require generated-synthetic-v1 provenance"
+            }
         }
     }
 

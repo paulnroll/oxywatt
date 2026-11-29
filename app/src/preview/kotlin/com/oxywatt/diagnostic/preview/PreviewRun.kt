@@ -7,6 +7,7 @@ import com.oxywatt.diagnostic.R
 import java.time.Instant
 import java.util.UUID
 import java.util.concurrent.atomic.AtomicBoolean
+import org.json.JSONObject
 
 /** Application lifetime only; no promise of process survival. No per-event UI messages. */
 object PreviewRun {
@@ -31,6 +32,19 @@ object PreviewRun {
                         if (fit) "oxywatt-synthetic-fit-demo.db" else "oxywatt-synthetic-demo.db"
                     val origin = if (fit) "FIT REPLAY" else "DEMO"
                     try {
+                        val projection =
+                            if (fit && !restoreOnly) {
+                                context.assets
+                                    .open("fit-scenario/manifest.json")
+                                    .bufferedReader()
+                                    .use { it.readText() }
+                                    .also {
+                                        require(
+                                            JSONObject(it).opt("provenance") ==
+                                                "generated-synthetic-v1"
+                                        )
+                                    }
+                            } else ""
                         PreviewPipeline(context, name, epoch).use { pipeline ->
                             if (!restoreOnly) {
                                 val manifest =
@@ -43,13 +57,6 @@ object PreviewRun {
                                         normalizationVersion =
                                             if (fit) "fit-normalization-v1" else "canonical-v1",
                                     )
-                                val projection =
-                                    if (fit)
-                                        context.assets
-                                            .open("fit-scenario/manifest.json")
-                                            .bufferedReader()
-                                            .use { it.readText() }
-                                    else ""
                                 check(
                                     context
                                         .getSharedPreferences(
@@ -166,15 +173,9 @@ object PreviewRun {
                             }
                             tick(0)
                             if (fit) {
-                                val manifest =
-                                    context.assets
-                                        .open("fit-scenario/manifest.json")
-                                        .bufferedReader()
-                                        .use { it.readText() }
-                                require(manifest.contains("generated-synthetic-v1"))
                                 try {
                                     replayFitStream(
-                                        manifest,
+                                        projection,
                                         { context.assets.open("fit-scenario/observations.tsv") },
                                         1,
                                         { pipeline.accept(it) },

@@ -8,7 +8,8 @@
   "scripts": {
     "openspec": "OPENSPEC_TELEMETRY=0 openspec",
     "spec:check": "npm run openspec -- validate --all --strict --no-interactive",
-    "spec:list": "npm run openspec -- list --specs"
+    "spec:list": "npm run openspec -- list --specs",
+    "security:review": "node -e 'const skill = \".agents/skills/oxywatt-security-review/SKILL.md\"; if (!require(\"node:fs\").existsSync(skill)) { console.error(\"Local skill missing: \" + skill); process.exitCode = 1; } else { console.log(\"In Codex, open this checkout and enter:\\n$oxywatt-security-review Review the current diff for exposure of private ride data.\"); }'"
   },
   "devDependencies": {
     "@fission-ai/openspec": "2.2.0"

@@ -30,3 +30,11 @@ The owner approved local implementation from PR #62. See the
 - [x] 3.1 Run focused synthetic controller and Activity checks, Android debug
   and preview tests for the affected behavior, and OpenSpec validation. Record
   actual results and any unverified hardware behavior in this change.
+
+## 4. Bounded live replay scan
+
+Owner approved the live Calculate scope in the follow-up session.
+See [scan investigation](scan-investigation.md) for Scan-1 through Scan-4.
+
+- [x] 4.1 Implement bounded selected-effect reads with compatibility handling (Scan-1).
+- [x] 4.2 Verify result identity, write priority and matched performance (Scan-2 through Scan-4).

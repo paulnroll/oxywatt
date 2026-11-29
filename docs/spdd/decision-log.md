@@ -703,3 +703,11 @@ synthetic verification of LR01–LR05. The implementation starts at main
 `1c69a09`. The existing worker validates the displayed UUID and page revision
 before arming, and opening the displayed saved result is read-only.
 See the [implementation evidence](../../openspec/changes/last-ride-power-curve/evidence.md).
+
+## Bounded live power curve replay scan
+
+The owner approved filtering the frozen effect stream for live Calculate
+after reviewing the synthetic baseline. Keep the original ordered session
+membership, both replay passes, provenance and canonical write priority.
+Use bounded revision-seeking windows and inspect effect membership before
+full decoding. See [Scan-1 through Scan-4](../../openspec/changes/last-ride-power-curve/scan-investigation.md).

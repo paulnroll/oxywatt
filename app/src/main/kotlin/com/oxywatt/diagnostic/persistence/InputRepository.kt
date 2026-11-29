@@ -1,6 +1,7 @@
 package com.oxywatt.diagnostic.persistence
 
 import android.content.Context
+import android.database.Cursor
 import com.oxywatt.core.collection.*
 import java.security.MessageDigest
 import java.util.UUID
@@ -198,59 +199,129 @@ class InputRepository(
             .use { c ->
                 buildList {
                     while (c.moveToNext()) {
-                        val encoded = JSONObject(c.getString(3))
-                        require(encoded.getInt("codec") == 1)
-                        val update = CollectorCodec.update(encoded.getJSONObject("update"))
-                        update.envelope?.let { envelope ->
-                            helper.readableDatabase
-                                .rawQuery(
-                                    "SELECT data,session,segment FROM observations WHERE epoch=? AND sequence=? AND batch=?",
-                                    arrayOf(
-                                        envelope.stamp.epochId.toString(),
-                                        envelope.stamp.ingestSequence.toString(),
-                                        c.getString(1),
-                                    ),
-                                )
-                                .use { input ->
-                                    check(input.moveToFirst()) { "Missing committed observation" }
-                                    check(
-                                        CollectorCodec.observation(
-                                            JSONObject(input.getString(0))
-                                        ) ==
-                                            SourceObservation(
-                                                envelope.stamp,
-                                                envelope.source,
-                                                envelope.normalizationVersion,
-                                                envelope.payload,
-                                            )
-                                    )
-                                    check(input.getString(1) == envelope.sessionId.toString())
-                                    check(
-                                        (if (input.isNull(2)) null else input.getLong(2)) ==
-                                            update.recordingSegment
-                                    )
-                                }
-                        }
-                        val m = JSONObject(c.getString(4))
-                        require(m.getInt("codec") == 1)
-                        add(
-                            CommittedEffect(
-                                c.getLong(0),
-                                UUID.fromString(c.getString(1)),
-                                c.getInt(2),
-                                update,
-                                StoredBatchMetadata(
-                                    CollectorCodec.admissionPolicy(m),
-                                    CollectorCodec.loss(m),
-                                    if (m.isNull("terminal")) null
-                                    else InterruptionReason.valueOf(m.getString("terminal")),
-                                    CollectorCodec.acquisition(m),
-                                ),
-                            )
-                        )
+                        add(decodeEffect(c))
                     }
                 }
             }
+    }
+
+    internal data class ReplayWindow(
+        val effects: List<CommittedEffect>,
+        val lastRevision: Long,
+        val lastIndex: Int,
+        val candidates: Int,
+    )
+
+    /** Retain the last raw key, including when this window contains no selected effects. */
+    internal fun replayWindow(
+        session: UUID,
+        throughRevision: Long,
+        afterRevision: Long,
+        afterIndex: Int,
+    ): ReplayWindow =
+        helper.readableDatabase
+            .rawQuery(
+                """
+                SELECT b.revision, b.id, e.item, e.data, b.document
+                FROM batches b CROSS JOIN effects e ON e.batch = b.id
+                WHERE b.revision >= ? AND b.revision <= ?
+                    AND (b.revision > ? OR e.item > ?)
+                ORDER BY b.revision, e.item LIMIT 256
+                """
+                    .trimIndent(),
+                arrayOf(
+                    afterRevision.toString(),
+                    throughRevision.toString(),
+                    afterRevision.toString(),
+                    afterIndex.toString(),
+                ),
+            )
+            .use { cursor ->
+                var revision = afterRevision
+                var index = afterIndex
+                var candidates = 0
+                val effects = buildList {
+                    while (cursor.moveToNext()) {
+                        revision = cursor.getLong(0)
+                        index = cursor.getInt(2)
+                        candidates++
+                        val encoded = JSONObject(cursor.getString(3))
+                        if (belongsToSessionOrUnknown(encoded, session)) {
+                            add(decodeEffect(cursor, encoded))
+                        }
+                    }
+                }
+                ReplayWindow(effects, revision, index, candidates)
+            }
+
+    private fun belongsToSessionOrUnknown(encoded: JSONObject, session: UUID): Boolean =
+        try {
+            val update = encoded.getJSONObject("update")
+            fun hasSession(rows: JSONArray, key: String): Boolean =
+                (0 until rows.length()).any {
+                    UUID.fromString(rows.getJSONObject(it).getString(key)) == session
+                }
+
+            encoded.getInt("codec") != 1 ||
+                (!update.isNull("envelope") &&
+                    UUID.fromString(update.getJSONObject("envelope").getString("session")) ==
+                        session) ||
+                hasSession(update.getJSONArray("sessions"), "id") ||
+                hasSession(update.getJSONArray("breaks"), "session")
+        } catch (_: org.json.JSONException) {
+            true
+        } catch (_: IllegalArgumentException) {
+            true
+        }
+
+    private fun decodeEffect(
+        c: Cursor,
+        encoded: JSONObject = JSONObject(c.getString(3)),
+    ): CommittedEffect {
+        require(encoded.getInt("codec") == 1)
+        val update = CollectorCodec.update(encoded.getJSONObject("update"))
+        update.envelope?.let { envelope ->
+            helper.readableDatabase
+                .rawQuery(
+                    "SELECT data,session,segment FROM observations WHERE epoch=? AND sequence=? AND batch=?",
+                    arrayOf(
+                        envelope.stamp.epochId.toString(),
+                        envelope.stamp.ingestSequence.toString(),
+                        c.getString(1),
+                    ),
+                )
+                .use { input ->
+                    check(input.moveToFirst()) { "Missing committed observation" }
+                    check(
+                        CollectorCodec.observation(JSONObject(input.getString(0))) ==
+                            SourceObservation(
+                                envelope.stamp,
+                                envelope.source,
+                                envelope.normalizationVersion,
+                                envelope.payload,
+                            )
+                    )
+                    check(input.getString(1) == envelope.sessionId.toString())
+                    check(
+                        (if (input.isNull(2)) null else input.getLong(2)) == update.recordingSegment
+                    )
+                }
+        }
+        val m = JSONObject(c.getString(4))
+        require(m.getInt("codec") == 1)
+        return CommittedEffect(
+            c.getLong(0),
+            UUID.fromString(c.getString(1)),
+            c.getInt(2),
+            update,
+            StoredBatchMetadata(
+                CollectorCodec.admissionPolicy(m),
+                CollectorCodec.loss(m),
+                if (m.isNull("terminal")) null
+                else InterruptionReason.valueOf(m.getString("terminal")),
+                CollectorCodec.acquisition(m),
+            ),
+        )
     }
 
     internal var beforeCheckpoint: () -> Unit = {}

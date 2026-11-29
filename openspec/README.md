@@ -13,6 +13,7 @@ Migration scope and verification: [completed adoption change](changes/archive/20
 | Product intent, R01–R12 and N01–N03 | [Requirements](../docs/product/requirements.md) | Existing linked tasks |
 | Cross-cutting V acceptance IDs | [Validation strategy](../docs/algorithms/validation-strategy.md) | Existing linked evidence |
 | Saved power curve ride field, T08b1 | [saved-curve-field specification](specs/saved-curve-field/spec.md) | [T08b1 design, F01–F08 and evidence](../docs/spdd/tasks/t08b1-saved-curve-field.md) |
+| Diagnostic live acquisition lifecycle/admission/persistence | [live-acquisition specification](specs/live-acquisition/spec.md) | Existing T02/T03 tasks; [T02c2 runbook](changes/verify-live-background-acquisition/runbook.md) and [unexecuted evidence](changes/verify-live-background-acquisition/evidence.md) |
 | Other capabilities and architecture | Existing [Canvas](../docs/spdd/reasons-canvas.md), [plan](../docs/spdd/implementation-plan.md), tasks and architecture/algorithm documents | [Decision log](../docs/spdd/decision-log.md) |
 | Current permissions and invariants | [AGENTS.md](../AGENTS.md) | Owner decisions in tasks and session instructions |
 
@@ -63,3 +64,15 @@ npm run openspec -- templates --json
 
 The npm CLI script disables OpenSpec telemetry. Structural validation does not
 prove agreement with application code, hardware behavior or scientific validity.
+
+## Prepared live verification
+
+[verify-live-background-acquisition](changes/verify-live-background-acquisition/proposal.md)
+migrates existing live behavior and prepares T02c2 B01–B06 for a later trainer
+session. Preparation is approved; hardware remains NOT RUN. The runbook supersedes
+obsolete 0.4.0/no-custom-field/Idle-row assumptions in the original task; original
+history and IDs remain. No device action is authorized by document preparation.
+
+CI runs lockfile npm installation, strict spec/change validation and archived-task
+completion validation in a separate job. Passing these checks is document/tooling
+evidence, not hardware acceptance.

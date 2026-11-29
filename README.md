@@ -30,6 +30,11 @@ Use JDK 25 and run `./gradlew :core:check --console=plain` (Windows: `gradlew.ba
 
 ## Code formatting and CI
 
+OpenSpec CI uses the pinned npm lockfile to run `npm run spec:check` and archived
+task validation. See the [specification map](openspec/README.md), including the
+[T02c2 trainer runbook](openspec/changes/verify-live-background-acquisition/runbook.md).
+These checks validate documents; the device trial remains NOT RUN.
+
 Use `./gradlew spotlessApply` to format Kotlin and Gradle Kotlin DSL, and `./gradlew spotlessCheck` to verify formatting. Spotless 8.11.0 uses ktfmt 0.64 with Kotlin style (4-space block indentation). Generated files and local caches are outside the formatting targets.
 
 `./gradlew check --console=plain` runs formatting and JVM core checks; `:core:check` also includes formatting. GitHub Actions runs an explicit formatting step followed by JVM core checks and `:core:build` (including the JAR) on every push and pull request, using Temurin JDK 25. CI reports formatting errors without modifying files and uploads available HTML/XML test reports, including on failure. See [formatting/CI task](docs/spdd/tasks/t01a-formatting-ci.md).

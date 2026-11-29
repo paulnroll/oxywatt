@@ -1,5 +1,22 @@
 # Decision log
 
+## Live acquisition specification and T02c2 preparation — 2026-11-29
+
+Owner approved adding the existing live acquisition contract, an adapted T02c2
+trainer runbook/evidence record and npm-based OpenSpec CI validation. This is
+preparation/tooling only; hardware execution is reserved for a later session.
+[Change and verification tasks](../../openspec/changes/verify-live-background-acquisition/tasks.md)
+retain B01–B06 and R/V mappings. No application behavior, device/private-input,
+Calculate/Retry or installation action is performed by this request. The owner
+subsequently authorized self-review and commit/push/PR publication of this scope;
+merge/release and device execution remain separate.
+
+The adapted plan accounts for intentional Idle metric omissions in readiness and
+counter reconciliation, records actual custom-field visibility and rechecks the
+installed binary/storage/maintenance state instead of assuming the old 0.4.0
+baseline or last-recorded 0.12.0. The original T02c2 deferral is not mistaken for a
+completed check. Artifact/CI success cannot establish hidden/screen-off delivery.
+
 ## OpenSpec workflow adoption — 2026-11-27
 
 Owner approved incremental migration starting with T08b1 and selected project npm

@@ -38,5 +38,48 @@ Core passed 120 tests and skipped its opt-in private FIT test. Spotless and
 both Android lint variants passed. OpenSpec strict validation passed all four
 items. Relative Markdown links and `git diff --check` passed.
 
-Karoo behavior is **NOT RUN**. This work uses generated and synthetic
-fixtures. T02c2 evidence remains in its existing worktree and records.
+The initial software verification used generated and synthetic fixtures.
+Later Karoo observations are recorded below. T02c2 evidence remains in its
+existing worktree and records.
+
+## 0.13.0 Karoo installation and launch
+
+The owner authorized one in-place USB upgrade after the Idle, storage and
+signer checks. The local debug APK was built from merged main `f487d31` with
+only the local version bump to 0.13.0/code 13. BuildConfig identifies the
+baseline revision and marks the checkout dirty. APK signature and package
+verification passed.
+
+Preflight observed 0.12.0/code 12, Connected/Idle with the source running,
+an acknowledged canonical commit, an empty pending queue and no visible
+storage error. The database file was approximately 195 MiB against its
+512 MiB cap, with approximately 47.7 GiB free on the data volume. The
+installed and prepared APKs had the same verified signing certificate.
+
+`adb install -r` returned Success. Package readback reported 0.13.0/code 13.
+The installed APK matched the prepared APK byte-for-byte by SHA-256
+`236d952f386ec9f4e2e3ef3dadd039f64179d66b29292f452c943d9bb92c8953`.
+Normal Activity launch succeeded. The post-launch readout showed
+Connected/Idle, source running and canonical commits acknowledged with no
+pending events. The database file remained present. No database contents
+were inspected.
+
+The ride-end, Calculate and saved-curve workflow on Karoo was **NOT RUN**
+during the installation check. See the separate observation below.
+
+## Existing last ride on Karoo
+
+The owner authorized checking the latest existing ride. The shortcut showed an
+observed local end for that ride. Its calculation was already in progress at
+first inspection, so the test did not dispatch a Calculate or Retry tap.
+The runtime counters advanced through hash and replay and showed zero storage
+retry exceptions in the sampled readouts. The shortcut then displayed
+**Saved observed curve**.
+
+The saved detail opened before and after returning through HOME. The session
+UUID matched the shortcut both times. After reopening, the detail showed a
+saved generation, available 5 s and 30 s values, and insufficient confirmed
+coverage for the 60 s and 180 s windows. Saved-result readback on the device
+passed. Tap dispatch and a new ride-end transition were outside the observed
+sequence. The generation number was read after reopening, and no independent
+numerical comparison was performed.

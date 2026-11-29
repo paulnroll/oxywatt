@@ -4,6 +4,8 @@ import androidx.test.core.app.ApplicationProvider
 import com.oxywatt.core.collection.*
 import java.time.Instant
 import java.util.UUID
+import org.json.JSONArray
+import org.json.JSONObject
 import org.junit.After
 import org.junit.Assert.*
 import org.junit.Test
@@ -165,6 +167,100 @@ class InputRepositoryTest {
             assertEquals(9, repo.effects(write.batchId).size)
             assertEquals(AdmissionPolicy(), repo.batchMetadata(write.batchId)!!.policy)
             assertThrows(IllegalArgumentException::class.java) { repo.observations(limit = 257) }
+        }
+    }
+
+    @Test
+    fun `selected replay keeps mixed lifecycle facts and advances past empty windows at frozen revision`() {
+        val lifecycle = collector()
+        val name = databaseName()
+        InputRepository(context, name).use { repo ->
+            val first = buildList {
+                add(state(0, RecordingState.IDLE))
+                add(state(1, RecordingState.RECORDING))
+                for (n in 2L..260L) add(power(n))
+            }
+            val write = repo.prepare(batch(*first.toTypedArray()), lifecycle, 0)
+            repo.commit(write)
+            fun editEffect(index: Int, edit: (JSONObject) -> Unit) {
+                CollectorDatabase(context, name).use { storage ->
+                    val db = storage.writableDatabase
+                    val key = arrayOf(write.batchId.toString(), index.toString())
+                    val encoded =
+                        db.rawQuery(
+                                "SELECT data FROM effects WHERE batch=? AND item=?",
+                                key,
+                            )
+                            .use { cursor ->
+                                check(cursor.moveToFirst())
+                                JSONObject(cursor.getString(0))
+                            }
+                    edit(encoded)
+                    db.execSQL(
+                        "UPDATE effects SET data=? WHERE batch=? AND item=?",
+                        arrayOf(encoded.toString(), *key),
+                    )
+                }
+            }
+            editEffect(2) { it.getJSONObject("update").put("sessions", JSONArray()) }
+            val target = checkNotNull(lifecycle.checkpoint().latestSession)
+            val other = target.copy(id = UUID(0, 900))
+            val checkpoint = lifecycle.checkpoint()
+            fun commit(update: LifecycleUpdate) {
+                repo.commit(repo.prepareEffect(update, AdmissionPolicy(), repo.state().revision))
+            }
+            repeat(507) { commit(LifecycleUpdate(checkpoint)) }
+            val coverageBreak = lifecycle.advanceTime(360).coverageBreaks.single()
+            val mixed =
+                LifecycleUpdate(
+                    checkpoint,
+                    sessionChanges = listOf(other),
+                    coverageBreaks = listOf(coverageBreak),
+                )
+            commit(mixed)
+            commit(LifecycleUpdate(checkpoint, sessionChanges = listOf(target, other)))
+            val frozen = repo.state().revision
+            commit(LifecycleUpdate(checkpoint, sessionChanges = listOf(target)))
+
+            val windows =
+                generateSequence(repo.replayWindow(target.id, frozen, 0, -1)) { window ->
+                        if (window.candidates == 0) null
+                        else
+                            repo.replayWindow(
+                                target.id,
+                                frozen,
+                                window.lastRevision,
+                                window.lastIndex,
+                            )
+                    }
+                    .toList()
+            assertTrue(windows.any { it.candidates > 0 && it.effects.isEmpty() })
+            val actual = windows.flatMap { it.effects }
+            val expected =
+                generateSequence(repo.replay(frozen)) { page ->
+                        page.lastOrNull()?.let { repo.replay(frozen, it.revision, it.index) }
+                    }
+                    .flatten()
+                    .filter { effect ->
+                        val update = effect.update
+                        update.envelope?.sessionId == target.id ||
+                            update.sessionChanges.any { it.id == target.id } ||
+                            update.coverageBreaks.any { it.sessionId == target.id }
+                    }
+                    .toList()
+            assertEquals(expected, actual)
+            assertEquals(262, actual.size)
+            assertTrue(
+                actual.single { it.revision == 1L && it.index == 2 }.update.sessionChanges.isEmpty()
+            )
+            assertEquals(mixed, actual[actual.lastIndex - 1].update)
+            assertEquals(frozen, actual.last().revision)
+
+            editEffect(0) { it.put("codec", 99) }
+            assertThrows(IllegalArgumentException::class.java) { repo.replay(frozen) }
+            assertThrows(IllegalArgumentException::class.java) {
+                repo.replayWindow(target.id, frozen, 0, -1)
+            }
         }
     }
 

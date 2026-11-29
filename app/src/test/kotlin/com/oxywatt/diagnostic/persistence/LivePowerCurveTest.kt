@@ -356,6 +356,76 @@ class LivePowerCurveTest {
         assertEquals(CurveOutcome.FAILED, t.snapshot().outcome)
     }
 
+    @Test
+    fun `benchmark last ride against unrelated committed history`() {
+        val baselines = mutableMapOf<Int, Pair<StoredPowerCurve, String>>()
+        for ((rideCount, large) in listOf(1 to false, 1 to true, 2 to false, 2 to true)) {
+            val smallCount = 168L * rideCount + 2
+            val candidates = if (large) 53_311L else smallCount
+            val extra = (candidates - smallCount).toInt()
+            val n = name()
+            InputRepository(context, n, acquisition = metadata()).use { inputs ->
+                val targetId = rides(inputs, rideCount, powerSamples = 165).last()
+                val current = owner(n)
+                repeat(extra) {
+                    now += 1_000_000
+                    offer(current, InputPayload.Profile(RiderProfileSnapshot("synthetic-v1")))
+                    if (it % 128 == 127) current.pump(true)
+                }
+                current.pump(true)
+                val frozen = inputs.state().revision
+                AnalysisRepository(context, n).use { results ->
+                    val c = LiveCurveController(inputs, results, current, "benchmark", { now })
+                    repeat(30) { c.pump() }
+                    val target = c.lastRide().target!!
+                    assertEquals(targetId, target.id)
+                    c.requestLastRide(target)
+                    val deadline = System.nanoTime() + 120_000_000_000L
+                    while (c.snapshot().status != LiveCurveStatus.SAVED) {
+                        c.measureWorker(CurveWork.CANONICAL) { current.pump() }
+                        c.pump()
+                        if (c.shouldWaitAfterTurn()) c.waitForWorker { Thread.sleep(1) }
+                        check(System.nanoTime() < deadline) { c.snapshot().status.toString() }
+                    }
+                    val timing = c.timingSnapshot()!!
+                    val saved = results.newest(PowerCurveCalculation.realSlot(targetId))!!
+                    val curve = saved.terminal!!.curve!!
+                    val provenance =
+                        JSONObject(saved.provenance).apply { remove("requestedAt") }.toString()
+                    assertEquals(frozen, curve.revision)
+                    assertEquals(167L, curve.effectCount)
+                    assertEquals(167L, timing.counts[CurveCount.HASH_SELECTED])
+                    assertEquals(167L, timing.counts[CurveCount.REPLAY_SELECTED])
+                    assertEquals(CurveOutcome.SAVED, timing.outcome)
+                    assertTrue(timing.counts.getValue(CurveCount.STEPS) <= 760)
+                    for (counter in listOf(CurveCount.HASH_SCANNED, CurveCount.REPLAY_SCANNED)) {
+                        assertEquals(candidates, timing.counts.getValue(counter))
+                    }
+                    for (counter in listOf(CurveCount.HASH_DECODED, CurveCount.REPLAY_DECODED)) {
+                        assertEquals(167L, timing.counts.getValue(counter))
+                    }
+                    assertFalse(timing.incomplete)
+                    if (!large) baselines[rideCount] = curve to provenance
+                    else {
+                        val (baseline, baselineProvenance) = baselines.getValue(rideCount)
+                        assertEquals(baseline, curve.copy(revision = baseline.revision))
+                        assertEquals(baselineProvenance, provenance)
+                    }
+                    assertEquals(1L, saved.generation)
+                    AnalysisRepository(context, n).use { reopened ->
+                        assertEquals(
+                            saved,
+                            reopened.newest(PowerCurveCalculation.realSlot(targetId)),
+                        )
+                    }
+                    println(
+                        "CURVE_SCAN rides=$rideCount extra=$extra frozen=$frozen timing=$timing"
+                    )
+                }
+            }
+        }
+    }
+
     /** Literal first-ride facts and an independent typed-token SHA-256 encoder. */
     private fun timingHashOracle(
         acquisition: String = metadata(),
@@ -453,7 +523,7 @@ class LivePowerCurveTest {
                 InputRepository(context, n, acquisition = metadata()).use { inputs ->
                     val ids = rides(inputs, 2)
                     val current = owner(n)
-                    if (variant == 1)
+                    if (variant != 0)
                         repeat(1024) {
                             now += 1_000_000
                             offer(
@@ -468,7 +538,9 @@ class LivePowerCurveTest {
                     // Two rides each have Idle, Recording, six power inputs, Idle: 18 effects.
                     // owner() persists a recovery/time cut and its current-epoch Idle: two more
                     // effects.
-                    val scanned = if (variant == 1) 1044L else 20L
+                    val scanned = if (variant == 0) 20L else 1044L
+                    val emptyWindows = if (variant == 0) 0 else 4
+                    val steps = 2L * (8 + emptyWindows) + 3
                     AnalysisRepository(context, n).use { results ->
                         val c =
                             LiveCurveController(
@@ -540,17 +612,19 @@ class LivePowerCurveTest {
                             timing.pacingPolicy,
                         )
                         assertEquals(
-                            (2 * scanned + 3) / quantum,
+                            steps / quantum,
                             timing.counts.getValue(CurveCount.WAITS),
                         )
                         assertEquals(scanned, timing.counts.getValue(CurveCount.HASH_SCANNED))
+                        assertEquals(8L, timing.counts.getValue(CurveCount.HASH_DECODED))
                         assertEquals(scanned, timing.counts.getValue(CurveCount.REPLAY_SCANNED))
+                        assertEquals(8L, timing.counts.getValue(CurveCount.REPLAY_DECODED))
                         assertEquals(8L, timing.counts.getValue(CurveCount.HASH_SELECTED))
                         assertEquals(8L, timing.counts.getValue(CurveCount.REPLAY_SELECTED))
                         val pages = (scanned + 255) / 256 + 1
                         assertEquals(pages, timing.counts.getValue(CurveCount.HASH_PAGES))
                         assertEquals(pages, timing.counts.getValue(CurveCount.REPLAY_PAGES))
-                        assertEquals(2 * scanned + 3, timing.counts.getValue(CurveCount.STEPS))
+                        assertEquals(steps, timing.counts.getValue(CurveCount.STEPS))
                         assertEquals(
                             timing.elapsedNanos,
                             timing.work.values.sum() + timing.residualNanos,
@@ -954,6 +1028,7 @@ class LivePowerCurveTest {
         baseWatts: Double = 100.0,
         receiptEpoch: UUID = epoch,
         firstId: Long = 202L,
+        powerSamples: Int = 6,
     ): List<UUID> {
         var number = firstId
         val lifecycle =
@@ -965,7 +1040,7 @@ class LivePowerCurveTest {
         val queue = BoundedAdmission()
         var sequence = 0L
         repeat(count) { ride ->
-            val base = ride * 10L
+            val base = ride * maxOf(10L, powerSamples + 1L)
             fun put(t: Long, payload: InputPayload) {
                 queue.offer(
                     SourceObservation(
@@ -983,10 +1058,10 @@ class LivePowerCurveTest {
             }
             put(base, InputPayload.Recording(RecordingState.IDLE))
             put(base, InputPayload.Recording(RecordingState.RECORDING))
-            repeat(6) {
+            repeat(powerSamples) {
                 put(base + it, InputPayload.MetricReading(Metric.POWER_W, baseWatts + ride * 50))
             }
-            put(base + 6, InputPayload.Recording(RecordingState.IDLE))
+            put(base + powerSamples, InputPayload.Recording(RecordingState.IDLE))
             val batch = queue.takeBatch()!!
             repo.commit(repo.prepare(batch, lifecycle, repo.state().revision))
             queue.committed(batch)

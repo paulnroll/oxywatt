@@ -83,3 +83,8 @@ coverage for the 60 s and 180 s windows. Saved-result readback on the device
 passed. Tap dispatch and a new ride-end transition were outside the observed
 sequence. The generation number was read after reopening, and no independent
 numerical comparison was performed.
+
+## Synthetic scan follow-up
+
+See the [scan investigation](scan-investigation.md) for the matched host
+benchmark and proposed T04b4 optimization criteria.

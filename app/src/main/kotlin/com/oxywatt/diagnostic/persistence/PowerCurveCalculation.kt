@@ -133,6 +133,8 @@ class PowerCurveCalculation(
             private var offset = 0
             private var afterRevision = 0L
             private var index = -1
+            var exhausted = false
+                private set
 
             fun next(): CommittedEffect? {
                 if (offset == page.size) {
@@ -141,13 +143,33 @@ class PowerCurveCalculation(
                     timing?.count(
                         if (phase == 0) CurveCount.HASH_PAGES else CurveCount.REPLAY_PAGES
                     )
-                    page = timed(pageBucket) { inputs.replay(revision, afterRevision, index) }
+                    page =
+                        timed(pageBucket) {
+                            if (live) {
+                                val window = inputs.replayWindow(id, revision, afterRevision, index)
+                                afterRevision = window.lastRevision
+                                index = window.lastIndex
+                                exhausted = window.candidates == 0
+                                timing?.count(
+                                    if (phase == 0) CurveCount.HASH_SCANNED
+                                    else CurveCount.REPLAY_SCANNED,
+                                    window.candidates.toLong(),
+                                )
+                                window.effects
+                            } else {
+                                inputs.replay(revision, afterRevision, index).also {
+                                    exhausted = it.isEmpty()
+                                }
+                            }
+                        }
                     offset = 0
                     if (page.isEmpty()) return null
                 }
                 return page[offset++].also {
-                    afterRevision = it.revision
-                    index = it.index
+                    if (!live) {
+                        afterRevision = it.revision
+                        index = it.index
+                    }
                 }
             }
         }
@@ -171,7 +193,8 @@ class PowerCurveCalculation(
                     if (live && cancelled()) throw CancellationException()
                     val row = cursor.next()
                     if (row != null) {
-                        timing?.count(CurveCount.HASH_SCANNED)
+                        timing?.count(CurveCount.HASH_DECODED)
+                        if (!live) timing?.count(CurveCount.HASH_SCANNED)
                         if (relevant(row.update, id)) {
                             timing?.count(CurveCount.HASH_SELECTED)
                             row.update.sessionChanges
@@ -217,7 +240,7 @@ class PowerCurveCalculation(
                                 profile.document(CollectorCodec.observation(it))
                             }
                         }
-                    } else {
+                    } else if (cursor.exhausted) {
                         val s = checkNotNull(session) { "No committed session" }
                         require(
                             s.phase in setOf(SessionPhase.ENDED_LOCALLY, SessionPhase.INTERRUPTED)
@@ -276,7 +299,8 @@ class PowerCurveCalculation(
                         if (live && cancelled()) throw CancellationException()
                         val row = cursor.next()
                         if (row != null) {
-                            timing?.count(CurveCount.REPLAY_SCANNED)
+                            timing?.count(CurveCount.REPLAY_DECODED)
+                            if (!live) timing?.count(CurveCount.REPLAY_SCANNED)
                             if (relevant(row.update, id)) {
                                 timing?.count(CurveCount.REPLAY_SELECTED)
                                 require(row.metadata.policy.version == "admission-v1") {
@@ -288,7 +312,7 @@ class PowerCurveCalculation(
                                     }
                                 replay.accept(row.update, row.metadata.loss)
                             }
-                        } else {
+                        } else if (cursor.exhausted) {
                             check(replay.session == session)
                             finish(
                                 AnalysisTerminal(
@@ -409,9 +433,11 @@ internal enum class CurveCount {
     STEPS,
     COMPLETED_STEPS,
     HASH_SCANNED,
+    HASH_DECODED,
     HASH_SELECTED,
     HASH_PAGES,
     REPLAY_SCANNED,
+    REPLAY_DECODED,
     REPLAY_SELECTED,
     REPLAY_PAGES,
     WAITS,
@@ -502,9 +528,11 @@ internal class CurveTiming(
     }
 
     @Synchronized
-    fun count(counter: CurveCount) {
-        if (outcome == CurveOutcome.RUNNING && counts[counter.ordinal] < Long.MAX_VALUE)
-            counts[counter.ordinal]++
+    fun count(counter: CurveCount, increment: Long = 1) {
+        if (outcome == CurveOutcome.RUNNING) {
+            val current = counts[counter.ordinal]
+            counts[counter.ordinal] = current + minOf(increment, Long.MAX_VALUE - current)
+        }
     }
 
     @Synchronized

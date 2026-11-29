@@ -10,6 +10,7 @@ internal enum class LiveCurveStatus {
     UNAVAILABLE,
     LOADING,
     READY,
+    QUEUED,
     CALCULATING,
     SAVED,
     PENDING,
@@ -28,6 +29,7 @@ internal enum class LiveCurveReason {
     INTERRUPTED_SESSION,
     COLD_SESSION,
     AMBIGUOUS_SESSION,
+    LAST_RIDE_CHANGED,
 }
 
 internal data class LiveCurveSnapshot(
@@ -44,6 +46,7 @@ internal data class LocalSessionCard(
     val status: AnalysisStatus? = null,
     val availableDurations: Int? = null,
     val error: Boolean = false,
+    val lastRideResult: StoredAnalysis? = null,
 )
 
 internal data class LocalSessionsSnapshot(
@@ -56,6 +59,20 @@ internal data class LocalSessionsSnapshot(
     val canChange: Boolean = false,
     val dirty: Boolean = false,
 )
+
+internal data class LastRideTarget(val id: UUID, val revision: Long)
+
+internal data class LastRideSnapshot(
+    val target: LastRideTarget? = null,
+    val curve: LiveCurveSnapshot = LiveCurveSnapshot(),
+    val emptyText: Int = R.string.local_sessions_unavailable,
+    val notice: LiveCurveReason? = null,
+)
+
+private fun latestLocalRide(sessions: Sequence<SessionSnapshot>): SessionSnapshot? =
+    sessions
+        .filter { it.phase == SessionPhase.ENDED_LOCALLY && it.source.adapterId == "karoo" }
+        .maxWithOrNull(compareBy({ it.lastReceipt.utc }, { it.id }))
 
 /** All SQL and work are confined to the canonical worker. UI actions coalesce under one gate. */
 internal class LiveCurveController(
@@ -105,12 +122,16 @@ internal class LiveCurveController(
     private val actionGate = Any()
     private var requested: UUID? = null
     private var selection: UUID? = null
+    private var lastRideRequest: LastRideTarget? = null
+    private var lastRideNotice: LiveCurveReason? = null
     private var refresh = true
     private var refreshSelection = false
     @Volatile private var busy = false
     @Volatile private var view = LiveCurveSnapshot()
     @Volatile private var list = LocalSessionsSnapshot(loading = true, unavailable = false)
     private var enrich = 0
+    private var pageAttemptRevision = -1L
+    private var latestRide: SessionSnapshot? = null
 
     fun snapshot(): LiveCurveSnapshot {
         val current = view
@@ -128,7 +149,7 @@ internal class LiveCurveController(
                 current.canCalculate &&
                     !busy &&
                     sourceReady &&
-                    synchronized(actionGate) { selection == null },
+                    synchronized(actionGate) { selection == null && lastRideRequest == null },
         )
     }
 
@@ -138,9 +159,89 @@ internal class LiveCurveController(
             dirty = owner.snapshot().revision != list.revision,
         )
 
+    fun lastRide(): LastRideSnapshot {
+        val page = list
+        val latest = latestLocalRide(page.cards.asSequence().map { it.session })
+        val card = page.cards.firstOrNull { it.session == latest }
+        val (pending, notice, actionPending) =
+            synchronized(actionGate) {
+                Triple(lastRideRequest, lastRideNotice, selection != null || requested != null)
+            }
+        if (card == null || page.error) {
+            val message =
+                when {
+                    page.error -> R.string.local_sessions_error
+                    page.unavailable -> R.string.local_sessions_unavailable
+                    page.loading -> R.string.local_sessions_loading
+                    page.truncated -> R.string.last_ride_truncated
+                    else -> R.string.last_ride_empty
+                }
+            return LastRideSnapshot(emptyText = message, notice = notice)
+        }
+        val identity = LastRideTarget(card.session.id, page.revision)
+        val selected = snapshot().takeIf { it.session == card.session }
+        val saved =
+            if (
+                selected == null ||
+                    selected.reason == LiveCurveReason.STORAGE_BLOCKED &&
+                        selected.status == LiveCurveStatus.UNAVAILABLE
+            )
+                card.lastRideResult
+            else selected.saved
+        val blocked = !healthy()
+        val invalid = refusal(card.session)
+        val reason =
+            invalid
+                ?: if (blocked) LiveCurveReason.STORAGE_BLOCKED
+                else
+                    selected?.reason
+                        ?: if (!owner.canAnalyze()) LiveCurveReason.SOURCE_NOT_IDLE
+                        else if (card.error) LiveCurveReason.ANALYSIS_ERROR else null
+        val status =
+            when {
+                pending == identity -> LiveCurveStatus.QUEUED
+                selected != null -> selected.status
+                reason == LiveCurveReason.ANALYSIS_ERROR -> LiveCurveStatus.FAILED
+                reason != null -> LiveCurveStatus.UNAVAILABLE
+                card.loading -> LiveCurveStatus.LOADING
+                saved?.status == AnalysisStatus.AVAILABLE -> LiveCurveStatus.SAVED
+                saved?.status == AnalysisStatus.PENDING -> LiveCurveStatus.PENDING
+                saved != null -> LiveCurveStatus.FAILED
+                else -> LiveCurveStatus.READY
+            }
+        return LastRideSnapshot(
+            identity,
+            LiveCurveSnapshot(
+                status = status,
+                reason = reason,
+                saved = saved.takeIf { invalid == null },
+                canCalculate =
+                    !blocked &&
+                        !busy &&
+                        pending == null &&
+                        !actionPending &&
+                        !card.loading &&
+                        owner.canAnalyze() &&
+                        invalid == null &&
+                        status != LiveCurveStatus.RETRYING &&
+                        saved?.status != AnalysisStatus.AVAILABLE,
+                session = card.session,
+            ),
+            notice = notice,
+        )
+    }
+
+    fun requestLastRide(identity: LastRideTarget) {
+        synchronized(actionGate) {
+            if (busy || lastRideRequest != null || selection != null || requested != null) return
+            lastRideNotice = null
+            lastRideRequest = identity
+        }
+    }
+
     fun select(id: UUID) =
         synchronized(actionGate) {
-            if (!busy) {
+            if (!busy && lastRideRequest == null) {
                 selection = id
                 if (requested != null) timing?.finish(CurveOutcome.DISCARDED)
                 requested = null
@@ -166,9 +267,7 @@ internal class LiveCurveController(
                             it.status == AnalysisStatus.AVAILABLE
                     } != true
                 )
-                    timing = executionClock?.let {
-                        CurveTiming(it, pacing.policy, pacing.maximumTurns)
-                    }
+                    startTiming()
             }
         }
 
@@ -212,7 +311,7 @@ internal class LiveCurveController(
                     loadFailed ||
                     view.status == LiveCurveStatus.LOADING ||
                     synchronized(actionGate) {
-                        requested != null || selection != null || refresh
+                        requested != null || lastRideRequest != null || selection != null || refresh
                     } ||
                     enrich < list.cards.size)
 
@@ -267,6 +366,10 @@ internal class LiveCurveController(
                                                 it.record != null
                                             },
                                     error = error,
+                                    lastRideResult =
+                                        stored.takeIf {
+                                            !error && !working && card.session == latestRide
+                                        },
                                 )
                             else card
                         }
@@ -283,20 +386,31 @@ internal class LiveCurveController(
                     refreshSelection = false
                 }
             }
-        if (requestedRefresh) {
+        val revision = owner.snapshot().revision
+        if (requestedRefresh || (revision != pageAttemptRevision && enrich >= list.cards.size)) {
+            pageAttemptRevision = revision
             try {
                 val page = inputs.recentSessions()
-                list =
-                    LocalSessionsSnapshot(
-                        java.util.Collections.unmodifiableList(
-                            page.sessions.map(::LocalSessionCard)
-                        ),
-                        page.revision,
-                        page.sessions.isNotEmpty(),
-                        page.truncated,
-                        unavailable = false,
-                    )
-                enrich = 0
+                if (
+                    !requestedRefresh &&
+                        !list.error &&
+                        page.sessions == list.cards.map { it.session }
+                ) {
+                    list = list.copy(revision = page.revision, truncated = page.truncated)
+                } else {
+                    latestRide = latestLocalRide(page.sessions.asSequence())
+                    list =
+                        LocalSessionsSnapshot(
+                            java.util.Collections.unmodifiableList(
+                                page.sessions.map(::LocalSessionCard)
+                            ),
+                            page.revision,
+                            page.sessions.isNotEmpty(),
+                            page.truncated,
+                            unavailable = false,
+                        )
+                    enrich = 0
+                }
                 if (reloadSelection && target != null) {
                     view = LiveCurveSnapshot(LiveCurveStatus.LOADING, null, session = session)
                     session = null
@@ -326,6 +440,7 @@ internal class LiveCurveController(
                     card.copy(
                         loading = false,
                         status = result?.status,
+                        lastRideResult = result.takeIf { card.session == latestRide },
                         availableDurations =
                             result?.terminal?.curve?.snapshot?.durations?.count {
                                 it.record != null
@@ -381,14 +496,38 @@ internal class LiveCurveController(
                     )
             }
         }
+        val shortcut = synchronized(actionGate) { lastRideRequest }
         if (!healthy()) {
+            if (shortcut != null)
+                synchronized(actionGate) {
+                    lastRideNotice = LiveCurveReason.STORAGE_BLOCKED
+                    lastRideRequest = null
+                }
             view = LiveCurveSnapshot(reason = LiveCurveReason.STORAGE_BLOCKED, session = session)
             return
         }
         if (elapsed() < retryAt) return
         try {
             if (!busy) {
-                val chosen = synchronized(actionGate) { selection.also { selection = null } }
+                if (shortcut != null) {
+                    val page = inputs.recentSessions()
+                    val invalid =
+                        when {
+                            page.revision != shortcut.revision ||
+                                latestLocalRide(page.sessions.asSequence())?.id != shortcut.id ->
+                                LiveCurveReason.LAST_RIDE_CHANGED
+                            else ->
+                                refusal(page.sessions.first { it.id == shortcut.id })
+                                    ?: if (!owner.canAnalyze()) LiveCurveReason.SOURCE_NOT_IDLE
+                                    else null
+                        }
+                    if (invalid != null) {
+                        finishLastRide(invalid)
+                        return
+                    }
+                }
+                val chosen =
+                    shortcut?.id ?: synchronized(actionGate) { selection.also { selection = null } }
                 if (chosen != null) {
                     target = chosen
                     session = null
@@ -397,8 +536,9 @@ internal class LiveCurveController(
                     loadFailed = false
                     problem = null
                 }
-                val click = synchronized(actionGate) { requested.also { requested = null } }
-                if (click != null) timing?.mark(CurveMark.FIRST_WORKER)
+                val click =
+                    shortcut?.id ?: synchronized(actionGate) { requested.also { requested = null } }
+                if (click != null && shortcut == null) timing?.mark(CurveMark.FIRST_WORKER)
                 if (chosen == null && click == null && !loadFailed) {
                     if (target != null && loaded) publish()
                     if (pumpList()) return
@@ -433,10 +573,22 @@ internal class LiveCurveController(
                         it.status == AnalysisStatus.AVAILABLE &&
                             JSONObject(it.provenance).getString("codeVersion") == codeVersion
                     } == true
-                if (click == target && !savedForCode) {
+                if (
+                    click == target &&
+                        !savedForCode &&
+                        !(shortcut != null && stored?.status == AnalysisStatus.AVAILABLE)
+                ) {
+                    if (shortcut != null) {
+                        startTiming()
+                        timing?.mark(CurveMark.FIRST_WORKER)
+                    }
                     val armed =
                         synchronized(actionGate) {
-                            if (selection == null && owner.armAnalysis()) {
+                            if (
+                                selection == null &&
+                                    lastRideRequest == shortcut &&
+                                    owner.armAnalysis()
+                            ) {
                                 busy = true
                                 requested = null
                                 true
@@ -453,7 +605,14 @@ internal class LiveCurveController(
                         problem = null
                         view =
                             LiveCurveSnapshot(LiveCurveStatus.CALCULATING, null, session = session)
-                    } else timing?.finish(CurveOutcome.DISCARDED)
+                    } else {
+                        if (shortcut != null)
+                            finishLastRide(
+                                if (healthy()) LiveCurveReason.SOURCE_NOT_IDLE
+                                else LiveCurveReason.STORAGE_BLOCKED
+                            )
+                        timing?.finish(CurveOutcome.DISCARDED)
+                    }
                 }
                 if (!busy) {
                     publish()
@@ -502,8 +661,9 @@ internal class LiveCurveController(
             if (busy && job == null)
                 synchronized(actionGate) {
                     busy = false
-                    if (selection == null) requested = target
+                    if (shortcut == null && selection == null) requested = target
                 }
+            if (shortcut != null && job == null) finishLastRide(LiveCurveReason.STORAGE_BLOCKED)
             retryAt = elapsed() + if (retryFailed) 5_000_000_000L else 1_000_000_000L
             retryFailed = true
             loadFailed = !busy
@@ -520,6 +680,8 @@ internal class LiveCurveController(
             busy = false
             loadFailed = false
             synchronized(actionGate) { requested = null }
+            if (shortcut != null && session?.id != shortcut.id)
+                finishLastRide(LiveCurveReason.ANALYSIS_ERROR)
             problem = LiveCurveReason.ANALYSIS_ERROR
             updateCard(error = true)
             view =
@@ -529,16 +691,34 @@ internal class LiveCurveController(
                     canCalculate = refusal(session) == null && owner.canAnalyze(),
                     session = session,
                 )
+        } finally {
+            if (shortcut != null) synchronized(actionGate) { lastRideRequest = null }
         }
+    }
+
+    private fun finishLastRide(reason: LiveCurveReason) {
+        synchronized(actionGate) {
+            lastRideNotice = reason
+            if (reason == LiveCurveReason.LAST_RIDE_CHANGED) refresh = true
+        }
+    }
+
+    private fun startTiming() {
+        timing = executionClock?.let { CurveTiming(it, pacing.policy, pacing.maximumTurns) }
     }
 }
 
-internal fun liveCurveText(context: android.content.Context, state: LiveCurveSnapshot): String {
+internal fun liveCurveText(
+    context: android.content.Context,
+    state: LiveCurveSnapshot,
+    includeDetails: Boolean = true,
+): String {
     fun text(id: Int) = context.getString(id)
     val status =
         when (state.status) {
             LiveCurveStatus.LOADING -> R.string.local_sessions_loading
             LiveCurveStatus.READY -> R.string.live_curve_ready
+            LiveCurveStatus.QUEUED -> R.string.last_ride_queued
             LiveCurveStatus.CALCULATING -> R.string.live_curve_calculating
             LiveCurveStatus.SAVED -> R.string.live_curve_saved
             LiveCurveStatus.PENDING -> R.string.live_curve_pending
@@ -555,24 +735,11 @@ internal fun liveCurveText(context: android.content.Context, state: LiveCurveSna
                 "INVALID_OR_UNSUPPORTED_POWER_REPLAY" -> LiveCurveReason.ANALYSIS_ERROR
                 else -> null
             }
-    val reason =
-        when (effectiveReason) {
-            LiveCurveReason.SELECT_SESSION -> R.string.local_sessions_select
-            LiveCurveReason.ACTIVE_SESSION -> R.string.local_sessions_active
-            LiveCurveReason.INTERRUPTED_SESSION -> R.string.canonical_interrupted
-            LiveCurveReason.COLD_SESSION -> R.string.canonical_cold
-            LiveCurveReason.AMBIGUOUS_SESSION -> R.string.local_sessions_ambiguous
-            LiveCurveReason.NO_ENDED_SESSION -> R.string.live_curve_no_session
-            LiveCurveReason.SOURCE_NOT_IDLE -> R.string.live_curve_not_idle
-            LiveCurveReason.STORAGE_BLOCKED -> R.string.live_curve_storage
-            LiveCurveReason.CANCELLED -> R.string.live_curve_cancelled
-            LiveCurveReason.ANALYSIS_ERROR -> R.string.live_curve_invalid
-            null -> null
-        }
+    val reason = effectiveReason?.let { text(liveCurveReasonResource(it)) }
     val saved = state.saved
     val curve = saved?.terminal?.curve
     val details =
-        if (saved == null) ""
+        if (saved == null || !includeDetails) ""
         else {
             val header =
                 context.getString(R.string.live_curve_generation, saved.generation, text(status))
@@ -616,10 +783,10 @@ internal fun liveCurveText(context: android.content.Context, state: LiveCurveSna
             }
         }
     return listOf(
-            text(R.string.live_curve_scope),
-            state.session?.let { sessionText(context, it) },
+            text(R.string.live_curve_scope).takeIf { includeDetails },
+            state.session?.takeIf { includeDetails }?.let { sessionText(context, it) },
             text(status),
-            reason?.let(::text),
+            reason,
             details,
         )
         .filterNotNull()
@@ -627,3 +794,18 @@ internal fun liveCurveText(context: android.content.Context, state: LiveCurveSna
         .distinct()
         .joinToString("\n")
 }
+
+internal fun liveCurveReasonResource(reason: LiveCurveReason): Int =
+    when (reason) {
+        LiveCurveReason.SELECT_SESSION -> R.string.local_sessions_select
+        LiveCurveReason.ACTIVE_SESSION -> R.string.local_sessions_active
+        LiveCurveReason.INTERRUPTED_SESSION -> R.string.canonical_interrupted
+        LiveCurveReason.COLD_SESSION -> R.string.canonical_cold
+        LiveCurveReason.AMBIGUOUS_SESSION -> R.string.local_sessions_ambiguous
+        LiveCurveReason.NO_ENDED_SESSION -> R.string.live_curve_no_session
+        LiveCurveReason.SOURCE_NOT_IDLE -> R.string.live_curve_not_idle
+        LiveCurveReason.STORAGE_BLOCKED -> R.string.live_curve_storage
+        LiveCurveReason.CANCELLED -> R.string.live_curve_cancelled
+        LiveCurveReason.ANALYSIS_ERROR -> R.string.live_curve_invalid
+        LiveCurveReason.LAST_RIDE_CHANGED -> R.string.last_ride_changed
+    }

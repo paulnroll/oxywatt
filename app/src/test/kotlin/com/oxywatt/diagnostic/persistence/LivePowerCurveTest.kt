@@ -1,6 +1,9 @@
 package com.oxywatt.diagnostic.persistence
 
+import android.app.Activity
 import android.content.Context
+import android.view.View
+import android.widget.TextView
 import androidx.test.core.app.ApplicationProvider
 import com.oxywatt.core.collection.*
 import com.oxywatt.diagnostic.*
@@ -11,9 +14,11 @@ import org.junit.After
 import org.junit.Assert.*
 import org.junit.Test
 import org.junit.runner.RunWith
+import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.SQLiteMode
+import org.robolectric.shadows.ShadowAlertDialog
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [32, 34])
@@ -24,6 +29,282 @@ class LivePowerCurveTest {
     private val workerInputs = mutableListOf<InputRepository>()
     private val epoch = UUID(0, 201)
     private val id = UUID(0, 202)
+
+    @Test
+    fun `LR01 and LR02 last ride uses bounded receipt order and reports an empty page`() {
+        val n = name()
+        InputRepository(context, n, acquisition = metadata()).use { inputs ->
+            val owner = owner(n)
+            AnalysisRepository(context, n).use { results ->
+                val c = LiveCurveController(inputs, results, owner, "test", { now })
+                val activity = Robolectric.buildActivity(Activity::class.java).setup()
+                val controls =
+                    LastRideControls(activity.get()) { fail("Unavailable rides cannot calculate") }
+                fun assertUnavailable(message: String) {
+                    controls.render(c.lastRide())
+                    assertTrue((controls.getChildAt(1) as TextView).text.contains(message))
+                    assertEquals(View.GONE, controls.getChildAt(2).visibility)
+                }
+                assertUnavailable("Loading saved status")
+                c.pump()
+                assertUnavailable("No locally ended live ride in recent sessions")
+                assertFalse(c.lastRide().curve.canCalculate)
+
+                val source = SourceRef("karoo", "1.1.9")
+                fun row(number: Long, end: Long) =
+                    SessionSnapshot(
+                        UUID(0, number),
+                        epoch,
+                        SessionPhase.ENDED_LOCALLY,
+                        SessionOrigin.OBSERVED_START,
+                        ReceiptStamp(Instant.EPOCH, epoch, 0, 1),
+                        ReceiptStamp(Instant.EPOCH.plusSeconds(end), epoch, 6_000_000_000, 2),
+                        0,
+                        LifecyclePolicy("karoo-diagnostic-silence-v1", 5_000_000_000),
+                        source,
+                        "karoo-normalization-v1",
+                    )
+                fun interrupted(number: Long) =
+                    row(number, 100)
+                        .copy(
+                            phase = SessionPhase.INTERRUPTED,
+                            interruptionReason = InterruptionReason.PROCESS_RESTART,
+                            ambiguityGroupId = UUID(0, 500),
+                        )
+                CollectorDatabase(context, n).use { storage ->
+                    fun add(session: SessionSnapshot) =
+                        storage.writableDatabase.execSQL(
+                            "INSERT INTO sessions(id, snapshot) VALUES(?, ?)",
+                            arrayOf(
+                                session.id.toString(),
+                                CollectorCodec.session(session).toString(),
+                            ),
+                        )
+                    val winner = row(4, 50)
+                    add(winner)
+                    add(row(3, 50))
+                    add(row(5, 40))
+                    add(interrupted(6))
+                    add(row(7, 100).copy(source = SourceRef("fit-file", "fitdecode-0.11.0")))
+                    c.refreshSessions()
+                    repeat(25) { c.pump() }
+                    assertEquals(winner.id, c.lastRide().target!!.id)
+                    assertEquals(
+                        Instant.EPOCH.plusSeconds(50),
+                        c.lastRide().curve.session!!.lastReceipt.utc,
+                    )
+                    assertEquals(UUID(0, 7), c.sessions().cards.first().session.id)
+                    c.select(UUID(0, 5))
+                    c.pump()
+                    assertEquals(UUID(0, 5), c.snapshot().session!!.id)
+                    assertEquals(winner.id, c.lastRide().target!!.id)
+
+                    repeat(20) { add(interrupted(100L + it)) }
+                    c.refreshSessions()
+                    repeat(25) { c.pump() }
+                    assertEquals(20, c.sessions().cards.size)
+                    assertUnavailable("20 most recently persisted session snapshots")
+                    assertFalse(c.lastRide().curve.canCalculate)
+                }
+                activity.pause().stop().destroy()
+            }
+        }
+    }
+
+    @Test
+    fun `LR03 last ride Calculate coalesces and stale ride or unavailable writer refuses the tap`() {
+        val n = name()
+        InputRepository(context, n, acquisition = metadata()).use { inputs ->
+            val ids = rides(inputs, 2)
+            val owner = owner(n)
+            AnalysisRepository(context, n).use { results ->
+                val c = LiveCurveController(inputs, results, owner, "test", { now })
+                c.select(ids.first())
+                repeat(30) { c.pump() }
+                val displayed = c.lastRide().target!!
+                assertEquals(ids.last(), displayed.id)
+                val activity = Robolectric.buildActivity(Activity::class.java).setup()
+                val controls = LastRideControls(activity.get(), c::requestLastRide)
+                fun assertStatus(message: String) {
+                    controls.render(c.lastRide())
+                    assertTrue((controls.getChildAt(1) as TextView).text.contains(message))
+                }
+                controls.render(c.lastRide())
+                assertEquals(View.VISIBLE, controls.getChildAt(2).visibility)
+                controls.getChildAt(2).performClick()
+                controls.getChildAt(2).performClick()
+                assertEquals(LiveCurveStatus.QUEUED, c.lastRide().curve.status)
+                assertStatus("Calculation request pending")
+                c.pump()
+                assertEquals(LiveCurveStatus.CALCULATING, c.lastRide().curve.status)
+                assertStatus("Calculating")
+                c.requestLastRide(displayed)
+                repeat(80) { c.pump() }
+                assertEquals(
+                    1L,
+                    results.newest(PowerCurveCalculation.realSlot(displayed.id))!!.generation,
+                )
+                assertNull(results.run(2L))
+                assertNull(results.newest(PowerCurveCalculation.realSlot(ids.first())))
+
+                c.requestLastRide(displayed)
+                offer(owner, InputPayload.Recording(RecordingState.RECORDING))
+                c.pump()
+                assertEquals(LiveCurveReason.SOURCE_NOT_IDLE, c.lastRide().notice)
+                assertStatus("acknowledged Idle")
+                owner.pump(true)
+                now += 1_000_000_000
+                offer(owner, InputPayload.Recording(RecordingState.IDLE))
+                owner.pump(true)
+                c.requestLastRide(displayed)
+                c.pump()
+                assertEquals(LiveCurveReason.LAST_RIDE_CHANGED, c.lastRide().notice)
+                assertStatus("review the displayed ride")
+                repeat(30) { c.pump() }
+                val newer = c.lastRide().target!!
+                assertNotEquals(displayed.id, newer.id)
+                assertNull(results.newest(PowerCurveCalculation.realSlot(newer.id)))
+
+                c.requestLastRide(newer)
+                offer(owner, InputPayload.Profile(RiderProfileSnapshot("full-write-v1")))
+                workerInputs.last().beforeCheckpoint = {
+                    throw android.database.sqlite.SQLiteFullException()
+                }
+                owner.pump(true)
+                c.pump()
+                assertEquals(LiveCurveReason.STORAGE_BLOCKED, c.lastRide().notice)
+                assertStatus("storage unavailable")
+                assertFalse(c.lastRide().curve.canCalculate)
+                workerInputs.last().beforeCheckpoint = {}
+                now += 1_000_000_000
+                owner.pump(true)
+                repeat(30) { c.pump() }
+                assertNull(results.run(2L))
+                activity.pause().stop().destroy()
+            }
+        }
+    }
+
+    @Test
+    fun `LR04 failure and zero coverage stay attached to the displayed ride`() {
+        val n = name()
+        InputRepository(context, n, acquisition = metadata()).use { inputs ->
+            val ids = rides(inputs, 2)
+            val owner = owner(n)
+            AnalysisRepository(context, n).use { results ->
+                val older = PowerCurveCalculation(inputs, results).prepareReal(ids.first(), "test")
+                results.complete(older.generation, older.terminal)
+                val c = LiveCurveController(inputs, results, owner, "test", { now })
+                repeat(30) { c.pump() }
+                results.beforeCommit = { error("Synthetic analysis write failure") }
+                c.requestLastRide(c.lastRide().target!!)
+                repeat(30) { c.pump() }
+                results.beforeCommit = {}
+                assertEquals(ids.last(), c.lastRide().target!!.id)
+                assertEquals(LiveCurveStatus.FAILED, c.lastRide().curve.status)
+                assertEquals(LiveCurveReason.ANALYSIS_ERROR, c.lastRide().curve.reason)
+                assertNull(c.lastRide().curve.saved)
+                assertTrue(
+                    liveCurveText(context, c.lastRide().curve).contains("Calculation failed")
+                )
+                assertEquals(
+                    older.generation,
+                    results.current(PowerCurveCalculation.realSlot(ids.first()))!!.generation,
+                )
+            }
+        }
+
+        val empty = name()
+        InputRepository(context, empty, acquisition = metadata()).use { inputs ->
+            fill(inputs, missing = true)
+            val owner = owner(empty)
+            AnalysisRepository(context, empty).use { results ->
+                val c = LiveCurveController(inputs, results, owner, "test", { now })
+                repeat(30) { c.pump() }
+                c.requestLastRide(c.lastRide().target!!)
+                repeat(80) { c.pump() }
+                val state = c.lastRide()
+                assertEquals(id, state.target!!.id)
+                assertTrue(
+                    state.curve.saved!!.terminal!!.curve!!.snapshot.durations.all {
+                        it.record == null
+                    }
+                )
+                val activity = Robolectric.buildActivity(Activity::class.java).setup()
+                val controls =
+                    LastRideControls(activity.get()) { fail("Rendering must be read-only") }
+                controls.render(state)
+                assertTrue(
+                    (controls.getChildAt(1) as TextView)
+                        .text
+                        .contains("insufficient confirmed coverage")
+                )
+                activity.pause().stop().destroy()
+            }
+        }
+    }
+
+    @Test
+    fun `LR05 reopened controls open the matching saved generation without writes`() {
+        val n = name()
+        InputRepository(context, n, acquisition = metadata()).use { inputs ->
+            val ids = rides(inputs, 2)
+            val owner = owner(n)
+            AnalysisRepository(context, n).use { results ->
+                val binding = SavedFieldBinding(ids.first(), 5, FieldAppearance.DARK)
+                val settings = SavedFieldSettings(context)
+                settings.write(binding)
+                val older = PowerCurveCalculation(inputs, results).prepareReal(ids.first(), "test")
+                results.complete(older.generation, older.terminal)
+                val c = LiveCurveController(inputs, results, owner, "test", { now })
+                repeat(30) { c.pump() }
+                c.requestLastRide(c.lastRide().target!!)
+                repeat(80) { c.pump() }
+                val saved = c.lastRide().curve.saved!!
+                assertEquals(ids.last(), saved.slot.session)
+                val membership = results.membership("trend")
+                fun history(): List<HistoryEntry> {
+                    val controller =
+                        HistoryController(
+                            inputs,
+                            results,
+                            HistorySettings(context),
+                            { now },
+                            { Instant.EPOCH.plusSeconds(60) },
+                        )
+                    repeat(60) { controller.pump(true, saved) }
+                    return controller.snapshot().entries
+                }
+                val historyBefore = history()
+                assertEquals(ids.toSet(), historyBefore.map { it.session }.toSet())
+                val reopened = LiveCurveController(inputs, results, owner, "test", { now })
+                repeat(30) { reopened.pump() }
+                assertNull(reopened.snapshot().session)
+                val activity = Robolectric.buildActivity(Activity::class.java).setup()
+                val controls =
+                    LastRideControls(activity.get()) { fail("Opening must not calculate") }
+                controls.render(reopened.lastRide())
+                assertEquals(View.GONE, controls.getChildAt(2).visibility)
+                val open = controls.getChildAt(3)
+                assertEquals(View.VISIBLE, open.visibility)
+                open.performClick()
+                val dialog = ShadowAlertDialog.getLatestAlertDialog()
+                val body = dialog.findViewById<TextView>(android.R.id.message)!!.text
+                assertTrue(body.contains(ids.last().toString()))
+                assertFalse(body.contains(ids.first().toString()))
+                assertTrue(body.contains("Generation ${saved.generation}"))
+                assertTrue(body.contains("5 s: 150.0 W"))
+                assertTrue(body.contains("Unavailable · insufficient confirmed coverage"))
+                assertEquals(saved, results.newest(saved.slot))
+                assertNull(results.run(saved.generation + 1))
+                assertEquals(membership, results.membership("trend"))
+                assertEquals(historyBefore, history())
+                assertEquals(binding, settings.read())
+                dialog.dismiss()
+                activity.pause().stop().destroy()
+            }
+        }
+    }
 
     @Test
     fun `execution accounting excludes nested page work and preserves residual and retry waits`() {

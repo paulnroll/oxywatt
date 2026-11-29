@@ -687,3 +687,11 @@ T01f-B handoff requested — 2026-11-19: owner stops work for a new session befo
 
 
 2026-11-20 — Owner authorized T01f-B final self-review, evidence commit and branch/PR publication. Merge/release remain separate. Code stays exactly 65eda04; final review checks scope, source separation, private-data exclusion and preserved verification/device evidence. See [T01f publication evidence](tasks/t01f-fit-history-recovery.md).
+
+## Proposed shortcut to the last ride's power curve
+
+The owner requested a review PR for the
+[last ride power curve proposal](../../openspec/changes/last-ride-power-curve/proposal.md).
+The proposed shortcut uses the existing bounded live session view and explicit
+calculation worker. Candidate ordering uses the persisted local end receipt.
+Named implementation approval and device verification are separate.

@@ -26,8 +26,9 @@ physiology verification.
 
 - Filter the existing bounded snapshot page to locally ended Karoo live
   sessions. Order the candidates by persisted UTC end receipt and use UUID as a
-  deterministic tie-break. Snapshot row replacement order is used only to bound
-  the input page. This is local clock order within that page. Use the existing
+  deterministic tie-break (greatest UUID in natural order). Snapshot row
+  replacement order bounds the input page. The shortcut uses local clock order
+  within that page. Use the existing
   controller's eligibility checks after resolving the candidate so an excluded
   or incompatible latest ride cannot silently send the rider to another ride.
 - Keep the shortcut a distinct entry point from manual selection. Pass the
@@ -35,11 +36,15 @@ physiology verification.
   and revalidate against current state before arming. Avoid calling the existing
   separate select and request actions back-to-back because selection resolves
   asynchronously. Reuse the gate, idempotency, busy handling, cancellation and
-  persistence policy.
+  persistence policy. Refresh the bounded page on committed revision changes
+  between enrichment passes. Keep the picker in its existing row order and
+  preserve loaded card statuses when an automatic refresh finds identical rows.
 - Show the existing saved-result detail for the matching live session and
   compatible analysis slot. Keep result access read-only and UI strings in
   resources. Preserve unavailable-duration reasons and the existing terminal
-  status if a calculation fails.
+  status if a calculation fails. The worker caches the compatible result for
+  the shortcut candidate during normal list enrichment. Opening the detail
+  uses that read-only snapshot and does not select a session or enqueue work.
 
 ## Risks / Trade-offs
 

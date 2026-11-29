@@ -695,3 +695,11 @@ The owner requested a review PR for the
 The proposed shortcut uses the existing bounded live session view and explicit
 calculation worker. Candidate ordering uses the persisted local end receipt.
 Named implementation approval and device verification are separate.
+
+## Last ride power curve implementation
+
+The owner approved local implementation of the scope merged in PR #62 and
+synthetic verification of LR01–LR05. The implementation starts at main
+`1c69a09`. The existing worker validates the displayed UUID and page revision
+before arming, and opening the displayed saved result is read-only.
+See the [implementation evidence](../../openspec/changes/last-ride-power-curve/evidence.md).

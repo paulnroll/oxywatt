@@ -199,4 +199,14 @@ Input hash: %2$s
     <string name="fit_import_failed">FIT import failed · private input retained · check live source status</string>
     <string name="fit_session_hint">Imported FIT reconstruction · source file ended</string>
     <string name="fit_session_identity">Imported FIT · %1$s\nFirst file event (UTC): %2$s\nReconstructed event span: %3$.1f s (includes pauses and gaps)</string>
+    <string name="last_ride_title">Last locally ended ride</string>
+    <string name="last_ride_end">End observed by OxyWatt: %1$s</string>
+    <string name="last_ride_empty">No locally ended live ride in recent sessions</string>
+    <string name="last_ride_truncated">No locally ended live ride in the 20 most recently persisted session snapshots</string>
+    <string name="last_ride_changed">Recent sessions changed · review the displayed ride and tap Calculate again</string>
+    <string name="last_ride_queued">Calculation request pending</string>
+    <string name="last_ride_ready">Ready to calculate this ride</string>
+    <string name="last_ride_calculate">Calculate last ride</string>
+    <string name="last_ride_retry">Retry last ride</string>
+    <string name="last_ride_open">Open saved curve</string>
 </resources>

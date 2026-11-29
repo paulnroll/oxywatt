@@ -32,5 +32,6 @@ The existing curve engine, saved-field binding, history cohorts, and live
 acquisition contracts are reused as dependencies. Automatic calculation,
 native save confirmation, and physiological estimates are outside scope.
 
-Authorized scope is specification and PR review. Implementation requires named
-approval. Acceptance is synthetic software verification. Karoo validation is separate.
+The owner approved local implementation of the PR #62 scope and synthetic
+software verification, then authorized commit, push, and an implementation PR.
+Karoo verification, merge, and release are separate.

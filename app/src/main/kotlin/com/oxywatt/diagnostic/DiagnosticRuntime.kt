@@ -125,6 +125,15 @@ internal object DiagnosticRuntime {
     }
 
     @Synchronized
+    fun lastRide(): LastRideSnapshot =
+        run?.takeUnless { it.finished }?.lastRideSnapshot() ?: LastRideSnapshot()
+
+    @Synchronized
+    fun calculateLastRide(identity: LastRideTarget) {
+        run?.takeUnless { it.finished }?.requestLastRide(identity)
+    }
+
+    @Synchronized
     fun sessions(): LocalSessionsSnapshot =
         run?.let { live ->
             live.sessionSnapshot().let {
@@ -201,6 +210,13 @@ internal object DiagnosticRuntime {
 
         fun requestCurve() {
             curveController?.request()
+            signal()
+        }
+
+        fun lastRideSnapshot() = curveController?.lastRide() ?: LastRideSnapshot()
+
+        fun requestLastRide(identity: LastRideTarget) {
+            curveController?.requestLastRide(identity)
             signal()
         }
 

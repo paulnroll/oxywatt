@@ -711,3 +711,10 @@ after reviewing the synthetic baseline. Keep the original ordered session
 membership, both replay passes, provenance and canonical write priority.
 Use bounded revision-seeking windows and inspect effect membership before
 full decoding. See [Scan-1 through Scan-4](../../openspec/changes/last-ride-power-curve/scan-investigation.md).
+
+## Proposed automatic Last Ride curve calculation
+
+The proposal ties one durable exact-UUID request to a qualifying committed local
+end, reuses the curve worker and gives acquisition priority during the next ride.
+Owner review is pending for eligibility, deferred resume and manual arbitration.
+See the [OpenSpec design](../../openspec/changes/auto-calculate-last-ride-curve/design.md).

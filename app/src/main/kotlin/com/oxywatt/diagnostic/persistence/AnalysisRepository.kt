@@ -46,6 +46,8 @@ data class AnalysisProvenance(
     }
 }
 
+internal data class AutomaticCurveRequest(val session: UUID, val request: UUID, val revision: Long)
+
 enum class AnalysisStatus {
     PENDING,
     AVAILABLE,
@@ -158,6 +160,48 @@ class AnalysisRepository(context: Context, name: String, maximumBytes: Long? = n
         }
     }
 
+    internal fun pendingAutomatic(session: UUID? = null): AutomaticCurveRequest? {
+        val filter = if (session == null) "" else " AND session=?"
+        return helper.readableDatabase
+            .rawQuery(
+                "SELECT session,request,revision FROM automatic_curves WHERE closed=0$filter ORDER BY revision,session LIMIT 1",
+                session?.let { arrayOf(it.toString()) },
+            )
+            .use {
+                if (it.moveToFirst())
+                    AutomaticCurveRequest(
+                        UUID.fromString(it.getString(0)),
+                        UUID.fromString(it.getString(1)),
+                        it.getLong(2),
+                    )
+                else null
+            }
+    }
+
+    internal fun automaticRun(intent: AutomaticCurveRequest): StoredAnalysis? =
+        helper.readableDatabase
+            .rawQuery(
+                "SELECT generation FROM analysis_runs WHERE request=?",
+                arrayOf(intent.request.toString()),
+            )
+            .use { if (it.moveToFirst()) run(it.getLong(0)) else null }
+
+    internal fun automaticFailed(session: UUID): Boolean =
+        helper.readableDatabase
+            .rawQuery(
+                "SELECT 1 FROM automatic_curves WHERE session=? AND failure IS NOT NULL",
+                arrayOf(session.toString()),
+            )
+            .use { it.moveToFirst() }
+
+    internal fun closeAutomatic(intent: AutomaticCurveRequest, failure: String? = null) =
+        transaction { db ->
+            db.execSQL(
+                "UPDATE automatic_curves SET closed=1,failure=? WHERE request=? AND closed=0",
+                arrayOf(failure, intent.request.toString()),
+            )
+        }
+
     fun request(slot: AnalysisSlot, requestId: UUID, provenance: AnalysisProvenance): Long =
         transaction { db ->
             val encoded = provenance.encode()
@@ -178,6 +222,12 @@ class AnalysisRepository(context: Context, name: String, maximumBytes: Long? = n
                         return@transaction it.getLong(0)
                     }
                 }
+            if (slot == PowerCurveCalculation.realSlot(slot.session)) {
+                db.execSQL(
+                    "UPDATE automatic_curves SET failure=NULL WHERE session=? AND failure IS NOT NULL",
+                    arrayOf(slot.session.toString()),
+                )
+            }
             newest(slot)?.let { invalidate(db, it.generation) }
             db.execSQL(
                 "INSERT INTO analysis_runs(request,session,metric,cohort,provenance) VALUES(?,?,?,?,?)",
@@ -201,7 +251,14 @@ class AnalysisRepository(context: Context, name: String, maximumBytes: Long? = n
             generation
         }
 
-    fun complete(generation: Long, terminal: AnalysisTerminal) = transaction { db ->
+    fun complete(generation: Long, terminal: AnalysisTerminal) =
+        complete(generation, terminal, null)
+
+    internal fun complete(
+        generation: Long,
+        terminal: AnalysisTerminal,
+        intent: AutomaticCurveRequest?,
+    ) = transaction { db ->
         val old = checkNotNull(run(generation)) { "Unknown generation" }
         terminal.curve?.let {
             check(it.session.id == old.slot.session) { "Curve session does not own generation" }
@@ -219,6 +276,13 @@ class AnalysisRepository(context: Context, name: String, maximumBytes: Long? = n
                 arrayOf<Any>(terminal.encode(), generation),
             )
             invalidate(db, generation)
+        }
+        if (intent != null) {
+            check(automaticRun(intent)?.generation == generation)
+            db.execSQL(
+                "UPDATE automatic_curves SET closed=1 WHERE request=? AND closed=0",
+                arrayOf(intent.request.toString()),
+            )
         }
     }
 

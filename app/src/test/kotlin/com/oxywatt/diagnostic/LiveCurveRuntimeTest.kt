@@ -106,7 +106,7 @@ class LiveCurveRuntimeTest {
     }
 
     @Test
-    fun `screen button computes real adapter inputs on the existing runtime and recreation reloads without a new generation`() {
+    fun `committed local end automatically saves real adapter inputs before screen opens`() {
         val service = Robolectric.buildService(DiagnosticExtension::class.java).create()
         val screen = Robolectric.buildActivity(MainActivity::class.java)
         try {
@@ -137,6 +137,12 @@ class LiveCurveRuntimeTest {
                     DiagnosticRuntime.storage().session?.phase == SessionPhase.ENDED_LOCALLY
                 }
             }
+            val target = DiagnosticRuntime.storage().session!!.id
+            karoo.awaitValue {
+                true.takeIf { DiagnosticRuntime.lastRide().curve.status == LiveCurveStatus.SAVED }
+            }
+            val automatic = DiagnosticRuntime.lastRide().curve.saved!!
+            assertEquals(target, automatic.slot.session)
             assertNull(DiagnosticRuntime.curve().saved)
             screen.setup()
             shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(600))
@@ -158,7 +164,6 @@ class LiveCurveRuntimeTest {
                 }
             }
             shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(600))
-            val target = DiagnosticRuntime.storage().session!!.id
             views(screen.get().window.decorView)
                 .filterIsInstance<Button>()
                 .single { it.tag == target }
@@ -175,13 +180,8 @@ class LiveCurveRuntimeTest {
                 true.takeIf { DiagnosticRuntime.curve().status == LiveCurveStatus.SAVED }
             }
             val saved = DiagnosticRuntime.curve().saved!!
-            val timing = DiagnosticRuntime.curveTiming()!!
-            assertEquals(com.oxywatt.diagnostic.persistence.CurveOutcome.SAVED, timing.outcome)
-            assertFalse(timing.incomplete)
-            assertEquals("diagnostic-analysis-pacing-v1", timing.pacingPolicy)
-            assertEquals(16, timing.maximumTurnsBetweenWaits)
-            assertTrue(timing.work.getValue(com.oxywatt.diagnostic.persistence.CurveWork.WAIT) > 0)
-            assertEquals(timing.elapsedNanos, timing.work.values.sum() + timing.residualNanos)
+            assertEquals(automatic.generation, saved.generation)
+            assertNull(DiagnosticRuntime.curveTiming())
             assertEquals(
                 200.0,
                 saved.terminal!!.curve!!.snapshot.durations.first().record!!.meanWatts,
@@ -193,22 +193,15 @@ class LiveCurveRuntimeTest {
                     it.text.contains("5 s: 200.0 W")
                 }
             )
-            val expectedTiming = curveTimingText(screen.get(), timing)
-            assertTrue(
-                views(screen.get().window.decorView).filterIsInstance<TextView>().any {
-                    it.text.toString() == expectedTiming
-                }
-            )
             screen.recreate()
             shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(600))
             assertEquals(saved.generation, DiagnosticRuntime.curve().saved!!.generation)
             assertEquals(target, DiagnosticRuntime.curve().session!!.id)
             assertEquals(5, karoo.system.consumerCount)
-            assertEquals(timing, DiagnosticRuntime.curveTiming())
-            assertTrue(
-                views(screen.get().window.decorView).filterIsInstance<TextView>().any {
-                    it.text.toString() == expectedTiming
-                }
+            assertNull(DiagnosticRuntime.curveTiming())
+            assertEquals(
+                automatic.generation,
+                DiagnosticRuntime.lastRide().curve.saved!!.generation,
             )
         } finally {
             screen.pause().stop().destroy()

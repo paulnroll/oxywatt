@@ -16,6 +16,7 @@ internal enum class LiveCurveStatus {
     PENDING,
     FAILED,
     RETRYING,
+    DEFERRED,
 }
 
 internal enum class LiveCurveReason {
@@ -30,6 +31,8 @@ internal enum class LiveCurveReason {
     COLD_SESSION,
     AMBIGUOUS_SESSION,
     LAST_RIDE_CHANGED,
+    BUSY,
+    INSUFFICIENT_COVERAGE,
 }
 
 internal data class LiveCurveSnapshot(
@@ -47,6 +50,8 @@ internal data class LocalSessionCard(
     val availableDurations: Int? = null,
     val error: Boolean = false,
     val lastRideResult: StoredAnalysis? = null,
+    val automaticPending: Boolean = false,
+    val automaticFailed: Boolean = false,
 )
 
 internal data class LocalSessionsSnapshot(
@@ -95,7 +100,7 @@ internal class LiveCurveController(
         pacing.shouldWait(
             analysisProgressed &&
                 busy &&
-                job != null &&
+                (job != null || automatic != null) &&
                 healthy() &&
                 elapsed() >= retryAt &&
                 !owner.analysisMustCancel() &&
@@ -133,18 +138,43 @@ internal class LiveCurveController(
     private var pageAttemptRevision = -1L
     private var latestRide: SessionSnapshot? = null
 
+    private class AutomaticWork(
+        val intent: AutomaticCurveRequest,
+        val job: PowerCurveCalculation.Job,
+        var failure: AnalysisTerminal? = null,
+    )
+
+    private var automatic: AutomaticWork? = null
+    private var automaticCheckedRevision = -1L
+    @Volatile private var automaticStatus: Pair<UUID, LiveCurveStatus>? = null
+    var completedAutomatic: StoredAnalysis? = null
+        private set
+
+    fun activeAutomaticSession(): UUID? = automatic?.intent?.session
+
     fun snapshot(): LiveCurveSnapshot {
         val current = view
         val sourceReady = owner.canAnalyze()
+        val running = automaticStatus
+        val selected = current.session?.id
         return current.copy(
             status =
-                if (current.status == LiveCurveStatus.READY && !sourceReady)
-                    LiveCurveStatus.UNAVAILABLE
-                else current.status,
+                when {
+                    running != null && running.first == selected -> running.second
+                    current.status == LiveCurveStatus.READY && !sourceReady ->
+                        LiveCurveStatus.UNAVAILABLE
+                    else -> current.status
+                },
             reason =
-                if (!sourceReady && current.session != null && current.reason == null)
-                    LiveCurveReason.SOURCE_NOT_IDLE
-                else current.reason,
+                when {
+                    running?.second == LiveCurveStatus.RETRYING && running.first == selected ->
+                        LiveCurveReason.STORAGE_BLOCKED
+                    !sourceReady && selected != null && current.reason == null ->
+                        LiveCurveReason.SOURCE_NOT_IDLE
+                    busy && running != null && selected != null && running.first != selected ->
+                        LiveCurveReason.BUSY
+                    else -> current.reason
+                },
             canCalculate =
                 current.canCalculate &&
                     !busy &&
@@ -176,7 +206,10 @@ internal class LiveCurveController(
                     page.truncated -> R.string.last_ride_truncated
                     else -> R.string.last_ride_empty
                 }
-            return LastRideSnapshot(emptyText = message, notice = notice)
+            return LastRideSnapshot(
+                emptyText = message,
+                notice = if (storageBlocked()) LiveCurveReason.STORAGE_BLOCKED else notice,
+            )
         }
         val identity = LastRideTarget(card.session.id, page.revision)
         val selected = snapshot().takeIf { it.session == card.session }
@@ -188,18 +221,29 @@ internal class LiveCurveController(
             )
                 card.lastRideResult
             else selected.saved
-        val blocked = !healthy()
+        val auto = automaticStatus?.takeIf { it.first == identity.id }?.second
+        val waiting = card.automaticPending || auto != null
+        val blocked = !healthy() || auto == LiveCurveStatus.RETRYING
+        val noCoverage = saved?.terminal?.reason == "INSUFFICIENT_POWER_COVERAGE"
         val invalid = refusal(card.session)
         val reason =
             invalid
                 ?: if (blocked) LiveCurveReason.STORAGE_BLOCKED
+                else if (noCoverage) LiveCurveReason.INSUFFICIENT_COVERAGE
+                else if (card.automaticFailed) LiveCurveReason.ANALYSIS_ERROR
                 else
                     selected?.reason
                         ?: if (!owner.canAnalyze()) LiveCurveReason.SOURCE_NOT_IDLE
                         else if (card.error) LiveCurveReason.ANALYSIS_ERROR else null
         val status =
             when {
+                waiting && blocked -> LiveCurveStatus.RETRYING
+                waiting && !owner.canAnalyze() -> LiveCurveStatus.DEFERRED
+                auto != null -> auto
+                waiting -> LiveCurveStatus.QUEUED
+                noCoverage -> LiveCurveStatus.UNAVAILABLE
                 pending == identity -> LiveCurveStatus.QUEUED
+                card.automaticFailed -> LiveCurveStatus.FAILED
                 selected != null -> selected.status
                 reason == LiveCurveReason.ANALYSIS_ERROR -> LiveCurveStatus.FAILED
                 reason != null -> LiveCurveStatus.UNAVAILABLE
@@ -217,7 +261,8 @@ internal class LiveCurveController(
                 saved = saved.takeIf { invalid == null },
                 canCalculate =
                     !blocked &&
-                        !busy &&
+                        (!busy || auto != null) &&
+                        !noCoverage &&
                         pending == null &&
                         !actionPending &&
                         !card.loading &&
@@ -233,7 +278,11 @@ internal class LiveCurveController(
 
     fun requestLastRide(identity: LastRideTarget) {
         synchronized(actionGate) {
-            if (busy || lastRideRequest != null || selection != null || requested != null) return
+            if (busy) {
+                if (automaticStatus?.first != identity.id) lastRideNotice = LiveCurveReason.BUSY
+                return
+            }
+            if (lastRideRequest != null || selection != null || requested != null) return
             lastRideNotice = null
             lastRideRequest = identity
         }
@@ -292,22 +341,22 @@ internal class LiveCurveController(
             s.ambiguityGroupId != null -> LiveCurveReason.AMBIGUOUS_SESSION
             s.phase != SessionPhase.ENDED_LOCALLY -> LiveCurveReason.INTERRUPTED_SESSION
             s.origin != SessionOrigin.OBSERVED_START -> LiveCurveReason.AMBIGUOUS_SESSION
-            s.source.adapterId != "karoo" ||
-                s.source.adapterVersion != "1.1.9" ||
-                s.normalizationVersion != "karoo-normalization-v1" ||
-                s.policy != LifecyclePolicy("karoo-diagnostic-silence-v1", 5_000_000_000) ->
-                LiveCurveReason.ANALYSIS_ERROR
+            !PowerCurveCalculation.supportsRealProvenance(s) -> LiveCurveReason.ANALYSIS_ERROR
             else -> null
         }
 
     private fun healthy() =
         owner.snapshot().status in setOf(LiveStorageStatus.SAVED, LiveStorageStatus.COLLECTING)
 
+    private fun storageBlocked() =
+        owner.snapshot().status in setOf(LiveStorageStatus.RETRYING, LiveStorageStatus.FATAL)
+
     val hasWork: Boolean
         get() =
             healthy() &&
                 elapsed() >= retryAt &&
                 (busy ||
+                    (owner.canAnalyze() && automaticCheckedRevision != owner.snapshot().revision) ||
                     loadFailed ||
                     view.status == LiveCurveStatus.LOADING ||
                     synchronized(actionGate) {
@@ -358,6 +407,11 @@ internal class LiveCurveController(
                             if (card.session.id == target)
                                 card.copy(
                                     loading = working,
+                                    automaticPending =
+                                        if (working) card.automaticPending else false,
+                                    automaticFailed =
+                                        if (working || stored != null) false
+                                        else card.automaticFailed,
                                     status = if (error || working) null else stored?.status,
                                     availableDurations =
                                         if (error || working) null
@@ -440,6 +494,8 @@ internal class LiveCurveController(
                     card.copy(
                         loading = false,
                         status = result?.status,
+                        automaticPending = analyses.pendingAutomatic(card.session.id) != null,
+                        automaticFailed = analyses.automaticFailed(card.session.id),
                         lastRideResult = result.takeIf { card.session == latestRide },
                         availableDurations =
                             result?.terminal?.curve?.snapshot?.durations?.count {
@@ -462,6 +518,7 @@ internal class LiveCurveController(
 
     fun pump() {
         analysisProgressed = false
+        completedAutomatic = null
         val t = timing
         if (t != null) {
             t.measure(CurveWork.CONTROL) { pumpInternal() }
@@ -479,7 +536,124 @@ internal class LiveCurveController(
         } else pumpInternal()
     }
 
+    private fun startAutomatic(intent: AutomaticCurveRequest): Boolean {
+        val existing =
+            try {
+                readSaved(checkNotNull(inputs.session(intent.session)))
+            } catch (failure: android.database.sqlite.SQLiteException) {
+                automaticStatus = intent.session to LiveCurveStatus.RETRYING
+                throw failure
+            } catch (_: Exception) {
+                analyses.closeAutomatic(intent, "INVALID_OR_UNSUPPORTED_POWER_REPLAY")
+                automaticStatus = null
+                refresh = true
+                return true
+            }
+        val run = analyses.automaticRun(intent)
+        if (
+            existing?.status == AnalysisStatus.AVAILABLE ||
+                run?.terminal != null ||
+                (existing?.status == AnalysisStatus.PENDING &&
+                    existing.generation != run?.generation)
+        ) {
+            analyses.closeAutomatic(intent)
+            automaticStatus = null
+            refresh = true
+            return true
+        }
+        val armed =
+            synchronized(actionGate) {
+                if (selection != null || requested != null || !owner.armAnalysis()) false
+                else {
+                    busy = true
+                    true
+                }
+            }
+        if (!armed) return false
+        automatic =
+            AutomaticWork(
+                intent,
+                PowerCurveCalculation(inputs, analyses)
+                    .beginAutomatic(intent, codeVersion, owner::analysisMustCancel),
+            )
+        automaticStatus = intent.session to LiveCurveStatus.CALCULATING
+        return true
+    }
+
+    private fun stopAutomatic() {
+        val id = checkNotNull(automatic).intent.session
+        automatic = null
+        automaticStatus = null
+        synchronized(actionGate) {
+            busy = false
+            refresh = true
+            if (target == id) refreshSelection = true
+        }
+    }
+
+    private fun pumpAutomatic(work: AutomaticWork) {
+        if (owner.analysisMustCancel()) {
+            stopAutomatic()
+            return
+        }
+        if (elapsed() < retryAt) return
+        try {
+            val prepared = work.job.completion
+            val failure = work.failure
+            if (failure != null) {
+                val run = analyses.automaticRun(work.intent)
+                if (run == null) analyses.closeAutomatic(work.intent, failure.reason)
+                else analyses.complete(run.generation, run.terminal ?: failure, work.intent)
+                stopAutomatic()
+            } else if (prepared == null) {
+                try {
+                    work.job.step()
+                    analysisProgressed = true
+                    automaticStatus = work.intent.session to LiveCurveStatus.CALCULATING
+                } catch (failure: android.database.sqlite.SQLiteException) {
+                    throw failure
+                } catch (failure: CancellationException) {
+                    throw failure
+                } catch (_: Exception) {
+                    work.failure =
+                        AnalysisTerminal(
+                            AnalysisStatus.FAILED,
+                            java.time.Instant.now(),
+                            reason = "INVALID_OR_UNSUPPORTED_POWER_REPLAY",
+                        )
+                }
+            } else {
+                analyses.complete(prepared.generation, prepared.terminal, work.intent)
+                completedAutomatic = analyses.run(prepared.generation)
+                stopAutomatic()
+            }
+            retryAt = 0L
+            retryFailed = false
+        } catch (_: CancellationException) {
+            stopAutomatic()
+        } catch (_: android.database.sqlite.SQLiteException) {
+            automaticStatus = work.intent.session to LiveCurveStatus.RETRYING
+            retryAt = elapsed() + if (retryFailed) 5_000_000_000L else 1_000_000_000L
+            retryFailed = true
+        } catch (_: Exception) {
+            // Terminal persistence can fail independently of replay. Preserve the request for
+            // explicit recovery.
+            work.failure =
+                work.failure
+                    ?: AnalysisTerminal(
+                        AnalysisStatus.FAILED,
+                        java.time.Instant.now(),
+                        reason = "INVALID_OR_UNSUPPORTED_POWER_REPLAY",
+                    )
+            retryAt = elapsed() + 5_000_000_000L
+        }
+    }
+
     private fun pumpInternal() {
+        automatic?.let {
+            pumpAutomatic(it)
+            return
+        }
         if (job != null && owner.analysisMustCancel()) {
             completion = if (!completionAttempted) job!!.cancel(true) else completion
             if (completion == null) {
@@ -542,6 +716,15 @@ internal class LiveCurveController(
                 if (chosen == null && click == null && !loadFailed) {
                     if (target != null && loaded) publish()
                     if (pumpList()) return
+                    val revision = owner.snapshot().revision
+                    if (owner.canAnalyze() && automaticCheckedRevision != revision) {
+                        val intent = analyses.pendingAutomatic()
+                        if (intent != null) {
+                            startAutomatic(intent)
+                            return
+                        }
+                        automaticCheckedRevision = revision
+                    }
                 }
                 if (target == null) {
                     view = LiveCurveSnapshot()
@@ -567,6 +750,10 @@ internal class LiveCurveController(
                     stored = readSaved(session!!)
                     loaded = true
                     loadFailed = false
+                }
+                if (click == target && click != null && owner.canAnalyze()) {
+                    val intent = analyses.pendingAutomatic(click)
+                    if (intent != null && startAutomatic(intent)) return
                 }
                 val savedForCode =
                     stored?.let {
@@ -724,6 +911,7 @@ internal fun liveCurveText(
             LiveCurveStatus.PENDING -> R.string.live_curve_pending
             LiveCurveStatus.FAILED -> R.string.live_curve_failed
             LiveCurveStatus.RETRYING -> R.string.live_curve_retrying
+            LiveCurveStatus.DEFERRED -> R.string.last_ride_deferred
             LiveCurveStatus.UNAVAILABLE ->
                 if (state.reason == LiveCurveReason.SELECT_SESSION) R.string.local_sessions_select
                 else R.string.live_curve_no_session
@@ -732,6 +920,7 @@ internal fun liveCurveText(
         state.reason
             ?: when (state.saved?.terminal?.reason) {
                 "CANCELLED" -> LiveCurveReason.CANCELLED
+                "INSUFFICIENT_POWER_COVERAGE" -> LiveCurveReason.INSUFFICIENT_COVERAGE
                 "INVALID_OR_UNSUPPORTED_POWER_REPLAY" -> LiveCurveReason.ANALYSIS_ERROR
                 else -> null
             }
@@ -805,6 +994,8 @@ internal fun liveCurveReasonResource(reason: LiveCurveReason): Int =
         LiveCurveReason.NO_ENDED_SESSION -> R.string.live_curve_no_session
         LiveCurveReason.SOURCE_NOT_IDLE -> R.string.live_curve_not_idle
         LiveCurveReason.STORAGE_BLOCKED -> R.string.live_curve_storage
+        LiveCurveReason.BUSY -> R.string.last_ride_busy
+        LiveCurveReason.INSUFFICIENT_COVERAGE -> R.string.live_curve_no_window
         LiveCurveReason.CANCELLED -> R.string.live_curve_cancelled
         LiveCurveReason.ANALYSIS_ERROR -> R.string.live_curve_invalid
         LiveCurveReason.LAST_RIDE_CHANGED -> R.string.last_ride_changed

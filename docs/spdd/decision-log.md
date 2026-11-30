@@ -718,3 +718,9 @@ The proposal ties one durable exact-UUID request to a qualifying committed local
 end, reuses the curve worker and gives acquisition priority during the next ride.
 Owner review is pending for eligibility, deferred resume and manual arbitration.
 See the [OpenSpec design](../../openspec/changes/auto-calculate-last-ride-curve/design.md).
+
+The owner approved software implementation and AC01–AC05 after PR #67 merged.
+The storage schema advances to v3 with an empty automatic request table on
+upgrade. Existing saved and pending analysis rows retain their identity.
+The existing coordinator remains the authority for acknowledged Idle and
+acquisition priority. See the [implementation evidence](../../openspec/changes/auto-calculate-last-ride-curve/tasks.md).

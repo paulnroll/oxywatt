@@ -52,6 +52,7 @@ class InputRepository(
     name: String,
     maximumBytes: Long? = null,
     acquisition: String? = null,
+    private val automaticCurves: Boolean = false,
 ) : AutoCloseable {
     init {
         maximumBytes?.let {
@@ -531,6 +532,25 @@ class InputRepository(
                             CollectorCodec.session(snapshot).toString(),
                         ),
                     )
+                    if (
+                        automaticCurves &&
+                            old?.phase != SessionPhase.ENDED_LOCALLY &&
+                            (update.envelope?.payload as? InputPayload.Recording)?.state ==
+                                RecordingState.IDLE &&
+                            snapshot.phase == SessionPhase.ENDED_LOCALLY &&
+                            snapshot.origin == SessionOrigin.OBSERVED_START &&
+                            snapshot.ambiguityGroupId == null &&
+                            PowerCurveCalculation.supportsRealProvenance(snapshot)
+                    ) {
+                        db.execSQL(
+                            "INSERT INTO automatic_curves(session,request,revision) VALUES(?,?,?)",
+                            arrayOf<Any>(
+                                snapshot.id.toString(),
+                                UUID.randomUUID().toString(),
+                                revision,
+                            ),
+                        )
+                    }
                 }
                 update.envelope?.let {
                     envelopes[it.stamp.epochId to it.stamp.ingestSequence] = update

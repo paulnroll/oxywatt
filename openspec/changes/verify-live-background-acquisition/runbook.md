@@ -1,8 +1,8 @@
 # T02c2 trainer runbook
 
-Status: preparation approved 2026-11-29; B01–B06 NOT RUN. The owner will resume the
-trial in a new session. Read the current AGENTS.md and obtain that session's named
-execution instruction before accessing the device or private canonical evidence.
+The [hardware evidence](evidence.md) records the November 30 native-page and
+display-off results and the remaining T02c2 limits. Read the current AGENTS.md
+and obtain the owner's execution instruction for any subsequent trial.
 
 ## Objective and scope
 

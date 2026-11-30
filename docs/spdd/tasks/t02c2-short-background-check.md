@@ -1,12 +1,11 @@
 # T02c2 — Short background and screen-off persistence check
 
-**Current preparation — 2026-11-29:** owner approved adapting this plan in OpenSpec
-for a later trainer session. Use the [current runbook](../../../openspec/changes/verify-live-background-acquisition/runbook.md)
-and [B01–B06 evidence record](../../../openspec/changes/verify-live-background-acquisition/evidence.md).
-Hardware remains NOT RUN; preparation does not itself lift the earlier execution
-deferral. The current live behavior contract is [live-acquisition](../../../openspec/specs/live-acquisition/spec.md).
-Earlier version/no-field/Idle-row assumptions below are historical; keep their
-approvals/evidence unchanged. No device action was performed by this update.
+**Current evidence — 2026-11-30:** the owner-authorized USB-attached trials
+verified native-page and display-off persistence. The complete short protocol
+remains partial. Use the [current runbook](../../../openspec/changes/verify-live-background-acquisition/runbook.md),
+[B01–B06 evidence record](../../../openspec/changes/verify-live-background-acquisition/evidence.md),
+and [live acquisition contract](../../../openspec/specs/live-acquisition/spec.md).
+The version, field and Idle-row assumptions below reflect the original plan.
 
 Status: **DEFERRED by owner on 2026-11-12; NOT RUN.** Markdown search on 2026-11-12 found only the historical unused-ID-search mention in T03e2, no T02c2 task or reservation. This document reserves T02c2 as a short verification-only subdivision of T02c. No new application behavior or dependency exception.
 
@@ -71,3 +70,10 @@ Planning verification: six changed/new Markdown files, 287 relative links includ
 ## Owner deferral — 2026-11-12
 
 Owner requested skipping this test for now, proceeding with development and possibly returning later, citing earlier device checks. T02c2 is therefore deferred, not a blocking prerequisite for preparing a new diagnostic development proposal. Existing T02b/T02c1/T03e1/T03e2 observations retain their documented scopes; no new hidden/screen-off present-channel verification is inferred. B01–B06 remain unexecuted, and no new recording, sensor action or device inspection is authorized here. A later diagnostic T04 slice needs its own named implementation approval and explicit limited ordering amendment, not a claim that the complete T02c gate passed.
+
+## 2026-11-29 device trial
+
+The owner authorized one live trial. Start preceded completion of B01, and the
+owner ended the same recording before any controlled phase sequence was verified.
+See the [actual B01–B06 evidence](../../../openspec/changes/verify-live-background-acquisition/evidence.md)
+for the committed lifecycle, sensor receipts and remaining verification limits.

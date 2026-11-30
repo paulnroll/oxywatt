@@ -7,18 +7,18 @@
 - [x] Add a separate npm-based OpenSpec CI validation job.
 - [x] Verify documentation, npm/OpenSpec checks and CI YAML locally; record actual results.
 
-## Later owner-operated device session — NOT RUN
+## Owner-operated device checks
 
 - [ ] B01: establish installed identity, current source/storage/sensor readiness and owner-managed settings.
 - [ ] B02/B03: execute one visible/native-page/display-off/return sequence with verified boundaries and present-channel receipts.
 - [ ] B04/B05/B06: verify session/end/accounting/consistent persisted evidence, restore settings and record dispositions.
 
-Execution is reserved for the later session; this preparation request does not
-resume native recording or authorize device/private-input inspection now.
-No Calculate/Retry, FIT/import, installation, deletion, second recording, source
-restart or new application code is included in this preparation. The owner
-subsequently authorized self-review and commit/push/PR publication of the prepared
-documentation and CI job. Merge/release and device execution remain separate.
+The [hardware evidence](evidence.md) records the separately authorized device
+sessions. On November 30, the extended ride verified native-page persistence.
+The short follow-up verified display-off and return receipts, session end,
+end-of-ride counter balance, and database consistency. The initial visible
+Recording hold, field visibility and original Auto Pause setting remain
+unverified. The full short protocol stays open.
 
 ## Preparation evidence
 
@@ -33,12 +33,10 @@ Local verification on 2026-11-29 PASS:
 - CI YAML parses; the Node 24 job and all three run commands match the tested
   commands. Existing Gradle and FIT jobs are unchanged.
 - Twelve changed/new Markdown files, 290 relative links/anchors PASS. B01–B06
-  remain NOT RUN in evidence.md; R/N/V references resolve to original acceptance.
+  were still unexecuted at this preparation checkpoint. R/N/V references resolved
+  to the original acceptance checks.
 - Whitespace checks PASS. No Kotlin/Android/SDK/storage or private-input changes.
 
-The current main a701fb4 merges the prior OpenSpec PR; its tree matches this
-preparation baseline before the new files. Final publication review uses a new
-branch from that main and retains the scope/privacy/traceability checks above.
-This new CI job has not run remotely at this checkpoint; its actual result will
-be verified on the PR. Hardware evidence stays in evidence.md as
-NOT RUN. No device inspection or recording was performed.
+Main a701fb4 was the preparation baseline. PR #60 merged the runbook and
+specification CI job at 8c12141. The device sessions were authorized and
+performed separately, as recorded in the evidence.

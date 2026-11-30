@@ -88,3 +88,35 @@ numerical comparison was performed.
 
 See the [scan investigation](scan-investigation.md) for the matched host
 benchmark and proposed T04b4 optimization criteria.
+
+## 2026-11-30 focused synthetic regression
+
+An offline Android debug rerun used the same source tree as main `38ed33f`
+with the PR #65 replay optimization. All 136 selected executions passed
+(2 `DiagnosticActivityTest`, 96 `LivePowerCurveTest`, 38
+`InputRepositoryTest`), with zero failures, errors or skips. This software
+run used synthetic inputs.
+
+## 2026-11-30 Calculate and saved read-back on Karoo
+
+The owner authorized one Calculate action on an existing locally ended ride. The
+installed 0.13.0/code 13 APK matched the recorded installation digest. The
+shortcut showed Ready to calculate for the short T02c2 workout and its displayed
+session matched the read-only baseline. The baseline had no analysis for that
+session. See the [acquisition evidence](../verify-live-background-acquisition/evidence.md#2026-11-30--controlled-display-off-follow-up).
+
+One tap on Calculate last ride showed Calculating, and a consistent intermediate
+copy contained one pending generation for that session. Runtime counters advanced
+through hash and replay. The first captured opening of the saved result was about
+nine minutes after the tap, including UI navigation. This attached 0.13.0 run
+used the build preceding the PR #65 replay optimization.
+
+Open saved curve displayed the same session before and after HOME. The final
+read-only copy passed SQLite integrity and foreign-key checks. The pending
+generation became AVAILABLE and the newest slot pointed to it. Of the nine
+durations, 5, 30, 60 and 180 seconds had stored results. Durations from 300
+seconds onward carried the insufficient contiguous coverage reason. Previous
+sessions, other analysis runs and slots, aggregate membership and the canonical
+revision were unchanged. The trial verified dispatch, persistence and read-back.
+Numerical agreement against an independent oracle remains unverified for this
+ride. Raw evidence stayed private outside Git.

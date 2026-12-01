@@ -733,3 +733,12 @@ a separate latest estimated VO₂max and recent average. The
 proposes a manual FIT-only 150 W software slice, durable scalar results and
 a saved-results chart. Numeric VO₂max awaits selection and review of an
 independent cycling method.
+
+## 2026-12-01 — Estimated VO₂max history research
+
+The owner requested a dated latest cycling estimate and a recent comparable
+ride average, with Apple Cardio Fitness as separate longitudinal context
+and Training response retained in bpm at 150 W. The
+[retrospective OpenSpec change](../../openspec/changes/evaluate-cycling-vo2max-history/proposal.md)
+records the archive evidence, candidate refusal and proposed implementation.
+Method admission and numeric implementation are pending.

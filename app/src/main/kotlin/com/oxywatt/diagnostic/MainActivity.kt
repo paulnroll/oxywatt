@@ -23,6 +23,7 @@ class MainActivity : Activity() {
     private lateinit var status: TextView
     private lateinit var report: TextView
     private lateinit var storage: TextView
+    private lateinit var trainingResponse: TrainingResponseControls
     private lateinit var lastRideControls: LastRideControls
     private lateinit var curve: TextView
     private lateinit var timing: TextView
@@ -66,6 +67,8 @@ class MainActivity : Activity() {
         storage = line()
         lastRideControls = LastRideControls(this, DiagnosticRuntime::calculateLastRide)
         root.addView(lastRideControls)
+        trainingResponse = TrainingResponseControls(this)
+        root.addView(trainingResponse)
         line(21f).setText(R.string.local_sessions_title)
         refreshSessions =
             Button(this).apply {
@@ -167,6 +170,7 @@ class MainActivity : Activity() {
     }
 
     private fun render() {
+        trainingResponse.render(DiagnosticRuntime.trainingResponse())
         importStatus.setText(FitImportMaintenance.statusResource(this))
         lastRideControls.render(DiagnosticRuntime.lastRide())
         val curveState = DiagnosticRuntime.curve()

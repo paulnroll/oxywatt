@@ -20,6 +20,15 @@ internal object DiagnosticRuntime {
     private var historySubscribers = 0
 
     @Synchronized
+    fun trainingResponse(): TrainingResponseSnapshot =
+        run?.takeUnless { it.finished }?.trainingResponseSnapshot() ?: TrainingResponseSnapshot()
+
+    @Synchronized
+    fun requestTrainingResponse(group: String, session: UUID?) {
+        run?.requestTrainingResponse(group, session)
+    }
+
+    @Synchronized
     fun history(): HistorySnapshot =
         run?.let { live ->
             live.historySnapshot().let {
@@ -197,6 +206,15 @@ internal object DiagnosticRuntime {
 
         @Volatile private var historyController: HistoryController? = null
 
+        @Volatile private var trainingResponse: TrainingResponseController? = null
+
+        fun trainingResponseSnapshot() = trainingResponse?.snapshot()
+
+        fun requestTrainingResponse(group: String, session: UUID?) {
+            trainingResponse?.request(group, session)
+            signal()
+        }
+
         fun historySnapshot() = historyController?.snapshot() ?: HistorySnapshot()
 
         fun refreshHistory(config: HistoryConfig?) {
@@ -325,6 +343,8 @@ internal object DiagnosticRuntime {
                             SavedFieldSettings(context),
                             SystemClock::elapsedRealtimeNanos,
                         )
+                    trainingResponse =
+                        TrainingResponseController(repository, analyses, coordinator::canAnalyze)
                     historyController =
                         HistoryController(
                             repository,
@@ -366,11 +386,16 @@ internal object DiagnosticRuntime {
                                     )
                             },
                     )
+                    trainingResponse?.pump()
                     // Continue through the outer canonical/stop checks, never a Job-internal loop.
                     if (controller?.shouldWaitAfterTurn() == false) continue
                     // One reusable waiter; notifications never retain events or enqueue tasks.
                     val delay =
-                        if (curveController?.hasWork == true || historyController?.hasWork == true)
+                        if (
+                            curveController?.hasWork == true ||
+                                historyController?.hasWork == true ||
+                                trainingResponse?.hasWork == true
+                        )
                             1L
                         else coordinator.waitMillis()
                     if (controller == null) synchronized(wake) { wake.wait(delay) }

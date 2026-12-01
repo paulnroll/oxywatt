@@ -212,4 +212,20 @@ Input hash: %2$s
     <string name="last_ride_insufficient_coverage">Insufficient continuous power coverage</string>
     <string name="last_ride_deferred">Waiting until recording ends</string>
     <string name="last_ride_busy">Another ride is calculating. Try again when it finishes.</string>
+    <string name="training_response_title">Training response</string>
+    <string name="training_response_group">Equipment group</string>
+    <string name="training_response_indoor">Indoor ride with this equipment</string>
+    <string name="training_response_calculate">Calculate training response</string>
+    <string name="training_response_history">Show group history</string>
+    <string name="training_response_confirm">Enter an equipment group and confirm the indoor ride before calculating.</string>
+    <string name="training_response_working">Calculating training response</string>
+    <string name="training_response_failed">Training response storage or input unavailable</string>
+    <string name="training_response_pending">Previous calculation incomplete</string>
+    <string name="training_response_value">%1$.0f bpm at 150 W · block mean %2$.1f W
+%3$s · %4$s</string>
+    <string name="training_response_coverage">Insufficient paired power and heart rate</string>
+    <string name="training_response_stability">No stable block at 150 W</string>
+    <string name="training_response_limit">Workout exceeds the analysis limit</string>
+    <string name="training_response_empty">No saved result for this imported ride</string>
+    <string name="training_response_chart">Heart rate at 150 W in bpm across %1$d comparable rides</string>
 </resources>

@@ -724,3 +724,12 @@ The storage schema advances to v3 with an empty automatic request table on
 upgrade. Existing saved and pending analysis rows retain their identity.
 The existing coordinator remains the authority for acknowledged Idle and
 acquisition priority. See the [implementation evidence](../../openspec/changes/auto-calculate-last-ride-curve/tasks.md).
+
+## Training response history proposal
+
+The owner favors a line chart for comparable cycling responses and requested
+a separate latest estimated VO₂max and recent average. The
+[Training response change](../../openspec/changes/add-training-response-history/proposal.md)
+proposes a manual FIT-only 150 W software slice, durable scalar results and
+a saved-results chart. Numeric VO₂max awaits selection and review of an
+independent cycling method.

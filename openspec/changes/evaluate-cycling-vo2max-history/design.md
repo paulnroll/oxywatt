@@ -1,6 +1,6 @@
 # Design
 
-## One retrospective experiment
+## Original retrospective experiment
 
 Test the revised Ekblom–Bak 2016 two-stage candidate on the existing
 indoor Zwift cohort. Freeze Table 3 and the published Methods before
@@ -68,7 +68,44 @@ derives estimates from outdoor walk, run and hike workouts. These samples
 serve as context without entering candidate eligibility, fitting or the
 cycling average. [Apple Cardio Fitness](https://support.apple.com/en-sg/108790)
 
-## Proposed next implementation
+## Conditions for reopening
+
+For the five-minute candidate, require documented maximal-test intent
+and start/end markers, the published preparation or a validated equivalent,
+an uninterrupted power trace for the marked 300 seconds, dated measured
+rider mass, and comparable calibrated power equipment. Keep warm-up HR
+and cadence, measured HRmax provenance, recovery and exertion notes,
+equipment/calibration, and context for cooling, prior load and fueling.
+The validated applicability of any protocol or equipment deviation remains
+an open research question. Historical notes and weights tied to the
+specific rides could reopen a coverage check. Sufficient qualifying tests
+and independent cycling references would reopen the scientific decision.
+
+For a within-rider case study, use at least two visits on separate days in
+each of two stable epochs, with familiarization and matched equipment,
+warm-up, pacing instructions, recovery and conditions. Use more repeats
+if needed to estimate day-to-day variation with useful precision. Pair
+each epoch with repeated, independently measured cycling CPET of declared
+maximality status within a predeclared time window. Record W, dated kg and
+W/kg separately, and retain both absolute and mass-normalized CPET values.
+Check whether any change is sensitive to mass, calibration or one visit.
+An isolated change in W/kg can reflect mass, pacing, fatigue or changes in
+anaerobic contribution as well as a change in aerobic capacity.
+
+Before comparing epochs, predeclare a meaningful change threshold and
+estimate within-epoch typical error for each method separately. Under
+independent, comparable errors, a large-sample 95% noise bound for the
+difference between two epoch means is
+`1.96 × typical error × sqrt(1/n_early + 1/n_late)`. Account for small
+samples, uncertainty in typical error and any systematic retest drift.
+Require a difference that clears both the noise and meaningful-change
+bounds, and agreement in direction with independently resolved CPET change.
+Report discordant directions, missed changes and indeterminate pairs.
+A case study can inform further research, with broader method admission
+still subject to T05b O1–O5.
+[Bland and Altman](https://www-users.york.ac.uk/~mb55/meas/ba.htm)
+
+## Conditional card design
 
 Once a method is admitted, propose a manual FIT-only synthetic-first
 slice. A bounded Idle worker runs a pure core calculation for one

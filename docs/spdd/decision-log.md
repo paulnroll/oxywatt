@@ -742,3 +742,13 @@ and Training response retained in bpm at 150 W. The
 [retrospective OpenSpec change](../../openspec/changes/evaluate-cycling-vo2max-history/proposal.md)
 records the archive evidence, candidate refusal and proposed implementation.
 Method admission and numeric implementation are pending.
+
+### Follow-up after PR #71
+
+Recommend deferring the Estimated VO₂max card. The published five-minute
+cycling test had continuous power coverage in 11 of 11 Zwift rides and
+full eligibility in 0 of 11. Dated rider mass and documented maximal-test
+context are missing, as are repeated paired cycling references for a
+change claim. The [OpenSpec follow-up](../../openspec/changes/evaluate-cycling-vo2max-history/evidence.md#five-minute-maximal-test-follow-up)
+records the offline screen, and its design defines the evidence needed to
+reopen the decision.

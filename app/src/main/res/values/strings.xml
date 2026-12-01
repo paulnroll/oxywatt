@@ -209,4 +209,7 @@ Input hash: %2$s
     <string name="last_ride_calculate">Calculate last ride</string>
     <string name="last_ride_retry">Retry last ride</string>
     <string name="last_ride_open">Open saved curve</string>
+    <string name="last_ride_insufficient_coverage">Insufficient continuous power coverage</string>
+    <string name="last_ride_deferred">Waiting until recording ends</string>
+    <string name="last_ride_busy">Another ride is calculating. Try again when it finishes.</string>
 </resources>

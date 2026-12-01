@@ -197,7 +197,7 @@ class AnalysisRepositoryTest {
             assertEquals(slot.session, it.checkpoint()!!.latestSession!!.id)
         }
         SQLiteDatabase.openOrCreateDatabase(path, null).use { db ->
-            assertEquals(2, db.version)
+            assertEquals(3, db.version)
             legacyTables.forEach { assertEquals(expected[it], rows(db, it)) }
         }
         AnalysisRepository(context, name).use {

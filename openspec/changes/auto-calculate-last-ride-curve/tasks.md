@@ -1,25 +1,25 @@
 # Tasks
 
-Implementation awaits named owner approval. All software acceptance cases below
-are planned. Use generated canonical inputs and a fake live source with a real
-temporary SQLite repository for transaction and reopen checks.
+The owner approved implementation and synthetic verification after PR #67
+merged. Verification uses generated canonical inputs, a fake Karoo SDK source
+and temporary SQLite databases. Device trials remain a separate scope.
 
 ## 1. Commit and recovery
 
-- [ ] 1.1 Extend the existing live input transaction and schema migration with
+- [x] 1.1 Extend the existing live input transaction and schema migration with
   the exact-UUID intent. Verify AC01 and the canonical write portion of AC05.
-- [ ] 1.2 Extend analysis request and terminal persistence with durable identity,
+- [x] 1.2 Extend analysis request and terminal persistence with durable identity,
   provenance matching and recovery. Verify AC02 and remaining AC05. Depends on
   1.1. Exercise migration against a pre-feature database with saved and pending runs.
 
 ## 2. Worker and Last Ride
 
-- [ ] 2.1 Update DiagnosticRuntime, LiveDiagnosticCoordinator and LiveCurveController
+- [x] 2.1 Update DiagnosticRuntime, LiveDiagnosticCoordinator and LiveCurveController
   to share dispatch with Calculate and yield to recording. Verify AC03.
   Depends on 1.2.
-- [ ] 2.2 Update LastRideControls and English string resources with exact-UUID
+- [x] 2.2 Update LastRideControls and English string resources with exact-UUID
   state projection. Verify AC03–AC05 and regress LR01–LR05. Depends on 2.1.
-- [ ] 2.3 Record actual debug, preview and core verification results and
+- [x] 2.3 Record actual debug, preview and core verification results and
   limitations in the change. Verify strict OpenSpec validation after applying
   the predecessor capability baseline. Keep hardware evidence a separate gate.
 
@@ -38,4 +38,38 @@ temporary SQLite repository for transaction and reopen checks.
 OpenSpec 2.2.0 strict validation passed for all five items on the main snapshot.
 A separate disposable copy verified the predecessor-first merge and strict
 validation of the resulting specs. The predecessor and this change remain open
-in the proposal snapshot. AC01–AC05 have no execution evidence yet.
+in the proposal snapshot.
+
+
+## Implementation evidence
+
+The software baseline is main `5201746` (PR #67). The tests use fake SDK
+events, generated canonical input and temporary SQLite databases on Robolectric
+API 32 and 34.
+
+| ID | Observation |
+| --- | --- |
+| AC01 | The committed observed end and request share the UUID and revision. Repeated Idle adds no request. Cold attach, interrupted and ambiguous recovery, incompatible provenance, FIT source and pre-feature rows were excluded. |
+| AC02 | Reopening with a pending generation rebuilds from the pinned input revision and preserves the generation and original provenance. Reopening after terminal commit before worker readback exposes that generation. Compatible available results are reused. An unmatched pending run stays available for explicit recovery. |
+| AC03 | A fake SDK ride was calculated before the Activity opened. Manual picker and Last Ride actions preserve the UUID, and a different manual target can run first. A new ride defers queued or running work and canonical persistence proceeds. The newer Last Ride card retains its own status. |
+| AC04 | Two short confirmed segments on either side of a pause produced no result. A 150 W plateau produced 150 W at 5 s with no 30 s record, and a separate confirmed 0 W window was preserved. |
+| AC05 | Faulted canonical end, allocation and terminal writes surfaced storage blocking. Repeated worker turns before backoff expiry caused no additional writes. After recovery the same request and any allocated generation were reused. The v1 and v2 migration checks preserved prior input and analysis rows. |
+
+Hardware scheduling, device performance and native save behavior remain
+unverified for this change.
+
+
+The offline Gradle verification completed with 364 debug and 388 preview
+passes, 120 core passes, and one opt-in private FIT test skipped. Spotless and
+both Android lint variants passed. The subsequent focused debug run passed
+the automatic request tests, including the terminal-commit readback and retry
+cadence assertions.
+
+```sh
+env -u OXYWATT_PRIVATE_FIT_REPLAY_DIR ./gradlew \
+  -PkarooDiagnostic=true -PkarooSdkJitpack=true --offline --console=plain \
+  spotlessCheck :core:check :app:testDebugUnitTest :app:testPreviewUnitTest \
+  :app:lintDebug :app:lintPreview
+npm run spec:check
+git diff --check
+```

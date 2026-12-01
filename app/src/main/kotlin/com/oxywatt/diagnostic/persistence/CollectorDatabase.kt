@@ -8,9 +8,12 @@ internal class CollectorDatabase(
     context: Context,
     name: String,
     private val maximumBytes: Long? = null,
-) : SQLiteOpenHelper(context.applicationContext, name, null, 2) {
+) : SQLiteOpenHelper(context.applicationContext, name, null, 3) {
     override fun onConfigure(db: SQLiteDatabase) {
         db.setForeignKeyConstraintsEnabled(true)
+        maximumBytes?.let { limit ->
+            require(db.setMaximumSize(limit) == limit) { "Unexpected effective live cap" }
+        }
     }
 
     override fun onOpen(db: SQLiteDatabase) {
@@ -51,11 +54,22 @@ internal class CollectorDatabase(
             "CREATE TABLE collector_state (id INTEGER PRIMARY KEY CHECK(id=1), revision INTEGER NOT NULL, checkpoint TEXT NOT NULL)"
         )
         createResults(db)
+        createAutomaticCurves(db)
     }
 
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
-        check(oldVersion == 1 && newVersion == 2) { "Unsupported collector database migration" }
-        createResults(db)
+        check(oldVersion in 1..2 && newVersion == 3) { "Unsupported collector database migration" }
+        if (oldVersion == 1) createResults(db)
+        createAutomaticCurves(db)
+    }
+
+    private fun createAutomaticCurves(db: SQLiteDatabase) {
+        db.execSQL(
+            "CREATE TABLE automatic_curves (session TEXT PRIMARY KEY NOT NULL REFERENCES sessions(id), request TEXT NOT NULL UNIQUE, revision INTEGER NOT NULL REFERENCES batches(revision), closed INTEGER NOT NULL DEFAULT 0, failure TEXT)"
+        )
+        db.execSQL(
+            "CREATE INDEX automatic_curves_pending ON automatic_curves(revision,session) WHERE closed=0"
+        )
     }
 
     private fun createResults(db: SQLiteDatabase) {

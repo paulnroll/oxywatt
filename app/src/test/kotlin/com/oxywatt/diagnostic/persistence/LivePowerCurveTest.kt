@@ -31,6 +31,424 @@ class LivePowerCurveTest {
     private val id = UUID(0, 202)
 
     @Test
+    fun `automatic request is atomic with a newly committed observed end`() {
+        val n = name()
+        InputRepository(context, n, acquisition = metadata()).use { inputs ->
+            val owner = owner(n, automaticCurves = true)
+            val writer = workerInputs.last()
+            offer(owner, InputPayload.Recording(RecordingState.RECORDING))
+            owner.pump(true)
+            val before = inputs.state()
+            now += 1_000_000_000
+            offer(owner, InputPayload.Recording(RecordingState.PAUSED))
+            owner.pump(true)
+            offer(owner, InputPayload.Recording(RecordingState.IDLE))
+            writer.beforeCheckpoint = { throw android.database.sqlite.SQLiteFullException() }
+            owner.pump(true)
+            assertEquals(SessionPhase.PAUSED, inputs.checkpoint()!!.latestSession!!.phase)
+            AnalysisRepository(context, n).use { results ->
+                assertNull(results.pendingAutomatic())
+                val controller = LiveCurveController(inputs, results, owner, "test", { now })
+                controller.pump()
+                assertNull(controller.lastRide().target)
+                assertEquals(LiveCurveReason.STORAGE_BLOCKED, controller.lastRide().notice)
+            }
+            writer.beforeCheckpoint = {}
+            now += 5_000_000_000
+            owner.pump(true)
+            val ended = inputs.checkpoint()!!.latestSession!!
+            assertEquals(before.checkpoint!!.latestSession!!.id, ended.id)
+            assertEquals(SessionPhase.ENDED_LOCALLY, ended.phase)
+            val endRevision = inputs.state().revision
+            offer(owner, InputPayload.Recording(RecordingState.IDLE))
+            owner.pump(true)
+            CollectorDatabase(context, n).use { storage ->
+                storage.readableDatabase
+                    .rawQuery("SELECT session, revision FROM automatic_curves", null)
+                    .use {
+                        assertTrue(it.moveToFirst())
+                        assertEquals(ended.id.toString(), it.getString(0))
+                        assertEquals(endRevision, it.getLong(1))
+                        assertFalse(it.moveToNext())
+                    }
+            }
+        }
+    }
+
+    @Test
+    fun `automatic request resumes the exact generation across restart and the next ride`() {
+        val n = name()
+        InputRepository(context, n, acquisition = metadata(), automaticCurves = true).use { inputs
+            ->
+            val ids = rides(inputs, 1, baseWatts = 150.0)
+            val ended = ids.single()
+            val slot = PowerCurveCalculation.realSlot(ended)
+            val owner = owner(n, automaticCurves = true)
+            val original =
+                AnalysisRepository(context, n).use { results ->
+                    val controller = LiveCurveController(inputs, results, owner, "test", { now })
+                    repeat(100) {
+                        if (results.newest(slot) == null) controller.pump()
+                    }
+                    checkNotNull(results.newest(slot)).also {
+                        assertEquals(AnalysisStatus.PENDING, it.status)
+                        assertEquals(ended, controller.lastRide().target!!.id)
+                        controller.requestLastRide(controller.lastRide().target!!)
+                    }
+                }
+
+            val restartedOwner = owner(n, automaticCurves = true, newEpoch = UUID(0, 204))
+            AnalysisRepository(context, n).use { results ->
+                val controller =
+                    LiveCurveController(inputs, results, restartedOwner, "reopened", { now })
+                repeat(10) { controller.pump() }
+                offer(restartedOwner, InputPayload.Recording(RecordingState.RECORDING))
+                restartedOwner.pump(true)
+                repeat(20) { controller.pump() }
+                assertEquals(ended, controller.lastRide().target!!.id)
+                assertEquals(LiveCurveStatus.DEFERRED, controller.lastRide().curve.status)
+                assertEquals(original, results.newest(slot))
+                assertEquals(SessionPhase.RECORDING, inputs.checkpoint()!!.latestSession!!.phase)
+
+                now += 1_000_000_000
+                offer(restartedOwner, InputPayload.Recording(RecordingState.IDLE))
+                restartedOwner.pump(true)
+                val newer = inputs.checkpoint()!!.latestSession!!.id
+                repeat(180) { controller.pump() }
+                val saved = checkNotNull(results.current(slot))
+                assertEquals(original.generation, saved.generation)
+                assertEquals(original.provenance, saved.provenance)
+                val durations = saved.terminal!!.curve!!.snapshot.durations
+                assertEquals(150.0, durations.first().record!!.meanWatts, 1e-9)
+                assertNull(durations.first { it.durationSeconds == 30 }.record)
+                assertEquals(newer, controller.lastRide().target!!.id)
+                assertEquals(
+                    LiveCurveReason.INSUFFICIENT_COVERAGE,
+                    controller.lastRide().curve.reason,
+                )
+                assertEquals(
+                    AnalysisStatus.UNAVAILABLE,
+                    results.newest(PowerCurveCalculation.realSlot(newer))!!.status,
+                )
+
+                val reopened =
+                    LiveCurveController(inputs, results, restartedOwner, "reopened", { now })
+                repeat(45) { reopened.pump() }
+                assertEquals(newer, reopened.lastRide().target!!.id)
+                assertEquals(
+                    LiveCurveReason.INSUFFICIENT_COVERAGE,
+                    reopened.lastRide().curve.reason,
+                )
+                assertNull(results.run(3L))
+            }
+        }
+    }
+
+    @Test
+    fun `automatic request keeps its identity through allocation and terminal storage blocks`() {
+        val n = name()
+        InputRepository(context, n, acquisition = metadata(), automaticCurves = true).use { inputs
+            ->
+            fill(inputs)
+            val owner = owner(n)
+            AnalysisRepository(context, n).use { results ->
+                val controller = LiveCurveController(inputs, results, owner, "test", { now })
+                val slot = PowerCurveCalculation.realSlot(id)
+                val intent = checkNotNull(results.pendingAutomatic(id))
+                var blockedWrites = 0
+                results.beforeCommit = {
+                    blockedWrites++
+                    throw android.database.sqlite.SQLiteFullException()
+                }
+                repeat(60) { controller.pump() }
+                assertEquals(LiveCurveReason.STORAGE_BLOCKED, controller.lastRide().curve.reason)
+                assertEquals(intent, results.pendingAutomatic(id))
+                assertNull(results.newest(slot))
+                assertEquals(1, blockedWrites)
+
+                results.beforeCommit = {}
+                now += 5_000_000_000
+                repeat(40) {
+                    if (results.newest(slot) == null) controller.pump()
+                }
+                val run = checkNotNull(results.newest(slot))
+                assertEquals(AnalysisStatus.PENDING, run.status)
+                results.beforeCommit = {
+                    blockedWrites++
+                    throw android.database.sqlite.SQLiteFullException()
+                }
+                repeat(60) { controller.pump() }
+                assertEquals(LiveCurveReason.STORAGE_BLOCKED, controller.lastRide().curve.reason)
+                assertEquals(run, results.newest(slot))
+                assertEquals(2, blockedWrites)
+                assertEquals(intent, results.pendingAutomatic(id))
+                results.beforeCommit = {}
+                now += 5_000_000_000
+                repeat(60) { controller.pump() }
+                assertEquals(run.generation, results.current(slot)!!.generation)
+                assertNull(results.pendingAutomatic(id))
+                assertNull(results.run(2L))
+                assertEquals(LiveCurveStatus.SAVED, controller.lastRide().curve.status)
+            }
+        }
+    }
+
+    @Test
+    fun `automatic request migration preserves prior saved and pending results without backfill`() {
+        val n = name()
+        val ids = InputRepository(context, n, acquisition = metadata()).use { rides(it, 2) }
+        val slots = ids.map(PowerCurveCalculation::realSlot)
+        InputRepository(context, n, acquisition = metadata()).use { inputs ->
+            AnalysisRepository(context, n).use { results ->
+                val calculator = PowerCurveCalculation(inputs, results)
+                val saved = calculator.prepareReal(ids.first(), "old")
+                results.complete(saved.generation, saved.terminal)
+                calculator.prepareReal(ids.last(), "old")
+            }
+        }
+        CollectorDatabase(context, n).use {
+            it.writableDatabase.execSQL("DROP TABLE automatic_curves")
+            it.writableDatabase.version = 2
+        }
+        AnalysisRepository(context, n).use { results ->
+            assertEquals(AnalysisStatus.AVAILABLE, results.newest(slots.first())!!.status)
+            assertEquals(AnalysisStatus.PENDING, results.newest(slots.last())!!.status)
+            assertNull(results.pendingAutomatic())
+            assertNull(results.run(3L))
+        }
+    }
+
+    @Test
+    fun `automatic request excludes cold and unsupported sessions`() {
+        val n = name()
+        InputRepository(context, n, acquisition = metadata(), automaticCurves = true).use { inputs
+            ->
+            val owner = LiveDiagnosticCoordinator(inputs, epoch = epoch, elapsed = { now })
+            fun control(state: RecordingState, version: String, adapter: String = "karoo") {
+                owner.accept(
+                    SourceObservation(
+                        owner.stamp(),
+                        SourceRef(adapter, version),
+                        "karoo-normalization-v1",
+                        InputPayload.Recording(state),
+                    )
+                )
+                owner.pump(true)
+                now += 1_000_000_000
+            }
+            control(RecordingState.RECORDING, "1.1.9")
+            control(RecordingState.IDLE, "1.1.9")
+            val cold = inputs.checkpoint()!!.latestSession!!
+            assertEquals(SessionOrigin.COLD_ATTACH, cold.origin)
+            control(RecordingState.IDLE, "unsupported")
+            control(RecordingState.RECORDING, "unsupported")
+            control(RecordingState.IDLE, "unsupported")
+            val unsupported = inputs.checkpoint()!!.latestSession!!
+            assertEquals(SessionOrigin.OBSERVED_START, unsupported.origin)
+            assertEquals(SessionPhase.ENDED_LOCALLY, unsupported.phase)
+            control(RecordingState.IDLE, "1.1.9")
+            control(RecordingState.RECORDING, "1.1.9")
+            control(RecordingState.UNKNOWN, "1.1.9")
+            assertEquals(SessionPhase.INTERRUPTED, inputs.checkpoint()!!.latestSession!!.phase)
+            control(RecordingState.RECORDING, "1.1.9")
+            control(RecordingState.IDLE, "1.1.9")
+            assertEquals(
+                SessionOrigin.RECOVERY_FRAGMENT,
+                inputs.checkpoint()!!.latestSession!!.origin,
+            )
+            control(RecordingState.IDLE, "fitdecode-0.11.0", "fit-file")
+            control(RecordingState.RECORDING, "fitdecode-0.11.0", "fit-file")
+            control(RecordingState.IDLE, "fitdecode-0.11.0", "fit-file")
+            assertEquals("fit-file", inputs.checkpoint()!!.latestSession!!.source.adapterId)
+            AnalysisRepository(context, n).use { assertNull(it.pendingAutomatic()) }
+        }
+    }
+
+    @Test
+    fun `automatic request reuses compatible results and surfaces unmatched pending runs`() {
+        val n = name()
+        InputRepository(context, n, acquisition = metadata(), automaticCurves = true).use { inputs
+            ->
+            val ids = rides(inputs, 2)
+            val owner = owner(n)
+            AnalysisRepository(context, n).use { results ->
+                val calculation = PowerCurveCalculation(inputs, results)
+                val available = calculation.prepareReal(ids.first(), "old")
+                results.complete(available.generation, available.terminal)
+                val legacy = calculation.prepareReal(ids.last(), "old")
+                val controller = LiveCurveController(inputs, results, owner, "new", { now })
+                repeat(100) { controller.pump() }
+                assertNull(results.pendingAutomatic())
+                assertEquals(
+                    available.generation,
+                    results.current(PowerCurveCalculation.realSlot(ids.first()))!!.generation,
+                )
+                assertEquals(
+                    legacy.generation,
+                    results.newest(PowerCurveCalculation.realSlot(ids.last()))!!.generation,
+                )
+                assertEquals(ids.last(), controller.lastRide().target!!.id)
+                assertEquals(LiveCurveStatus.PENDING, controller.lastRide().curve.status)
+                assertTrue(controller.lastRide().curve.canCalculate)
+                assertNull(results.run(3L))
+            }
+        }
+    }
+
+    @Test
+    fun `automatic request and manual Calculate share a slot without retargeting another ride`() {
+        val n = name()
+        val previous =
+            InputRepository(context, n, acquisition = metadata()).use { rides(it, 1).single() }
+        val owner = owner(n, automaticCurves = true)
+        val inputs = workerInputs.last()
+        AnalysisRepository(context, n).use { results ->
+            val controller = LiveCurveController(inputs, results, owner, "test", { now })
+            controller.select(previous)
+            repeat(30) { controller.pump() }
+            offer(owner, InputPayload.Recording(RecordingState.RECORDING))
+            owner.pump(true)
+            repeat(6) {
+                offer(owner, InputPayload.MetricReading(Metric.POWER_W, 0.0))
+                now += 1_000_000_000
+            }
+            offer(owner, InputPayload.Recording(RecordingState.IDLE))
+            owner.pump(true)
+            val current = inputs.checkpoint()!!.latestSession!!.id
+            controller.request()
+            repeat(100) {
+                if (results.current(PowerCurveCalculation.realSlot(previous)) == null)
+                    controller.pump()
+            }
+            assertEquals(previous, results.run(1L)!!.slot.session)
+            assertNull(results.newest(PowerCurveCalculation.realSlot(current)))
+            repeat(8) { controller.pump() }
+            val latest = controller.lastRide().target!!
+            assertEquals(current, latest.id)
+            controller.requestLastRide(latest)
+            controller.requestLastRide(latest.copy(id = previous))
+            repeat(150) { controller.pump() }
+            assertEquals(current, results.run(2L)!!.slot.session)
+            assertEquals(
+                0.0,
+                results.run(2L)!!.terminal!!.curve!!.snapshot.durations.first().record!!.meanWatts,
+                0.0,
+            )
+            assertNull(results.run(3L))
+        }
+    }
+
+    @Test
+    fun `automatic request does not combine short power segments across a pause`() {
+        val n = name()
+        val owner = owner(n, automaticCurves = true)
+        val inputs = workerInputs.last()
+        fun control(state: RecordingState) {
+            offer(owner, InputPayload.Recording(state))
+            owner.pump(true)
+        }
+        fun powerSegment() {
+            control(RecordingState.RECORDING)
+            repeat(4) {
+                offer(owner, InputPayload.MetricReading(Metric.POWER_W, 150.0))
+                now += 1_000_000_000
+            }
+        }
+        powerSegment()
+        control(RecordingState.PAUSED)
+        now += 2_000_000_000
+        powerSegment()
+        control(RecordingState.IDLE)
+        val ended = inputs.checkpoint()!!.latestSession!!
+        AnalysisRepository(context, n).use { results ->
+            val controller = LiveCurveController(inputs, results, owner, "test", { now })
+            repeat(120) { controller.pump() }
+            val terminal = results.newest(PowerCurveCalculation.realSlot(ended.id))!!.terminal!!
+            assertEquals(AnalysisStatus.UNAVAILABLE, terminal.status)
+            assertNull(terminal.curve)
+            val ui = Robolectric.buildActivity(Activity::class.java).setup()
+            val controls = LastRideControls(ui.get()) { fail("Unavailable ride cannot calculate") }
+            controls.render(controller.lastRide())
+            assertTrue(
+                (controls.getChildAt(1) as TextView)
+                    .text
+                    .contains("Insufficient continuous power coverage")
+            )
+            assertEquals(View.GONE, controls.getChildAt(3).visibility)
+        }
+    }
+
+    @Test
+    fun `automatic request stays queued before arm when a new ride starts and accepts a picker Calculate`() {
+        val n = name()
+        InputRepository(context, n, acquisition = metadata(), automaticCurves = true).use { inputs
+            ->
+            fill(inputs, missing = true)
+            val owner = owner(n)
+            AnalysisRepository(context, n).use { results ->
+                val controller = LiveCurveController(inputs, results, owner, "test", { now })
+                val slot = PowerCurveCalculation.realSlot(id)
+                offer(owner, InputPayload.Recording(RecordingState.RECORDING))
+                owner.pump(true)
+                repeat(40) { controller.pump() }
+                assertEquals(id, controller.lastRide().target!!.id)
+                assertEquals(LiveCurveStatus.DEFERRED, controller.lastRide().curve.status)
+                assertNull(results.newest(slot))
+
+                now += 1_000_000_000
+                offer(owner, InputPayload.Recording(RecordingState.IDLE))
+                owner.pump(true)
+                controller.select(id)
+                controller.pump()
+                assertTrue(controller.snapshot().canCalculate)
+                controller.request()
+                controller.pump()
+                assertEquals(LiveCurveStatus.CALCULATING, controller.snapshot().status)
+                controller.request()
+                repeat(100) { controller.pump() }
+                assertEquals(AnalysisStatus.UNAVAILABLE, results.newest(slot)!!.status)
+                assertNull(results.pendingAutomatic(id))
+                assertEquals(id, results.run(1L)!!.slot.session)
+                assertNull(results.run(3L))
+            }
+        }
+    }
+
+    @Test
+    fun `automatic request already completed in storage is read back without a replacement generation`() {
+        val n = name()
+        InputRepository(context, n, acquisition = metadata(), automaticCurves = true).use { inputs
+            ->
+            fill(inputs)
+            val slot = PowerCurveCalculation.realSlot(id)
+            val generation =
+                AnalysisRepository(context, n).use { results ->
+                    val intent = checkNotNull(results.pendingAutomatic(id))
+                    val job =
+                        PowerCurveCalculation(inputs, results).beginAutomatic(intent, "test") {
+                            false
+                        }
+                    while (job.completion == null) job.step()
+                    val terminal = job.completion!!
+                    // Leave immediately after committing, before the worker can publish or read
+                    // back.
+                    results.complete(terminal.generation, terminal.terminal, intent)
+                    terminal.generation
+                }
+
+            val owner = owner(n)
+            AnalysisRepository(context, n).use { results ->
+                val controller = LiveCurveController(inputs, results, owner, "restart", { now })
+                repeat(80) { controller.pump() }
+                assertEquals(generation, controller.lastRide().curve.saved!!.generation)
+                assertEquals(generation, results.current(slot)!!.generation)
+                assertNull(results.pendingAutomatic())
+                assertNull(results.run(generation + 1))
+            }
+        }
+    }
+
+    @Test
     fun `LR01 and LR02 last ride uses bounded receipt order and reports an empty page`() {
         val n = name()
         InputRepository(context, n, acquisition = metadata()).use { inputs ->
@@ -1531,10 +1949,19 @@ class LivePowerCurveTest {
 
     private var now = 0L
 
-    private fun owner(n: String): LiveDiagnosticCoordinator {
-        val newEpoch = UUID(0, 203)
+    private fun owner(
+        n: String,
+        automaticCurves: Boolean = false,
+        newEpoch: UUID = UUID(0, 203),
+    ): LiveDiagnosticCoordinator {
         val inputs =
-            InputRepository(context, n, acquisition = metadata(newEpoch)).also(workerInputs::add)
+            InputRepository(
+                    context,
+                    n,
+                    acquisition = metadata(newEpoch),
+                    automaticCurves = automaticCurves,
+                )
+                .also(workerInputs::add)
         val owner = LiveDiagnosticCoordinator(inputs, epoch = newEpoch, elapsed = { now })
         offer(owner, InputPayload.Recording(RecordingState.IDLE))
         owner.pump(true)
@@ -1779,6 +2206,7 @@ class LivePowerCurveTest {
             lateinit var prefix: List<StoredObservation>
             lateinit var checkpoint: StoredCollectorState
             lateinit var saved: StoredAnalysis
+            var fixtureBytes = 0L
             InputRepository(context, n, oldCap, oldMetadata).use { inputs ->
                 val lifecycle = fill(inputs)
                 AnalysisRepository(context, n, oldCap).use { results ->
@@ -1796,9 +2224,14 @@ class LivePowerCurveTest {
                     .use { db ->
                         db.setMaximumSize(oldCap)
                         db.execSQL("CREATE TABLE capacity_fixture (data BLOB NOT NULL)")
+                        val pageSize = db.pageSize
+                        val fileBytes = context.getDatabasePath(n).length()
+                        val overflowPages = (oldCap - fileBytes - 128 * 1024) / pageSize
+                        // Overflow pages reserve four bytes for the next-page pointer.
+                        fixtureBytes = overflowPages * (pageSize - 4)
                         db.execSQL(
                             "INSERT INTO capacity_fixture VALUES (zeroblob(?))",
-                            arrayOf(oldCap - 262144),
+                            arrayOf(fixtureBytes),
                         )
                     }
                 val q = BoundedAdmission()
@@ -1844,7 +2277,7 @@ class LivePowerCurveTest {
                     // Exercise a real bounded failure without allocating a 512 MiB test file.
                     db.setMaximumSize(context.getDatabasePath(n).length() + 8192)
                     assertEquals(
-                        oldCap - 262144,
+                        fixtureBytes,
                         db.rawQuery("SELECT length(data) FROM capacity_fixture", null).use {
                             it.moveToFirst()
                             it.getLong(0)

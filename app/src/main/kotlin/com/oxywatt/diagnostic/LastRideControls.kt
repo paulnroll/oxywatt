@@ -67,9 +67,13 @@ internal class LastRideControls(
                         )
                         add(sessionText(context, session))
                         add(
-                            if (curve.status == LiveCurveStatus.READY)
-                                context.getString(R.string.last_ride_ready)
-                            else liveCurveText(context, curve, includeDetails = false)
+                            when {
+                                curve.reason == LiveCurveReason.INSUFFICIENT_COVERAGE ->
+                                    context.getString(R.string.last_ride_insufficient_coverage)
+                                curve.status == LiveCurveStatus.READY ->
+                                    context.getString(R.string.last_ride_ready)
+                                else -> liveCurveText(context, curve, includeDetails = false)
+                            }
                         )
                         if (
                             saved?.terminal?.curve?.snapshot?.durations?.none {

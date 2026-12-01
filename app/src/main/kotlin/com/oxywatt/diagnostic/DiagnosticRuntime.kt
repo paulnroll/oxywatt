@@ -126,7 +126,19 @@ internal object DiagnosticRuntime {
 
     @Synchronized
     fun lastRide(): LastRideSnapshot =
-        run?.takeUnless { it.finished }?.lastRideSnapshot() ?: LastRideSnapshot()
+        run?.let { live ->
+            when {
+                live.snapshot().status == LiveStorageStatus.FATAL ->
+                    live.lastRideSnapshot().let { snapshot ->
+                        snapshot.copy(
+                            curve = snapshot.curve.copy(canCalculate = false),
+                            notice = LiveCurveReason.STORAGE_BLOCKED,
+                        )
+                    }
+                live.finished -> LastRideSnapshot()
+                else -> live.lastRideSnapshot()
+            }
+        } ?: LastRideSnapshot()
 
     @Synchronized
     fun calculateLastRide(identity: LastRideTarget) {
@@ -280,6 +292,7 @@ internal object DiagnosticRuntime {
                         "oxywatt-live-diagnostic.db",
                         LiveDiagnosticStorage.MAXIMUM_BYTES,
                         metadata.toString(),
+                        automaticCurves = true,
                     )
                 val coordinator =
                     LiveDiagnosticCoordinator(
@@ -337,19 +350,21 @@ internal object DiagnosticRuntime {
                     if (requestedStop && !started) coordinator.stopped()
                     if (coordinator.finished) break
                     curveController?.pump()
-                    fieldController?.pump(hasFieldSubscribers(), curveController?.snapshot()?.saved)
-                    val curveState = curveController?.snapshot()
+                    val curveState = controller?.snapshot()
+                    val completedCurve = controller?.completedAutomatic ?: curveState?.saved
+                    fieldController?.pump(hasFieldSubscribers(), completedCurve)
                     historyController?.pump(
                         hasHistorySubscribers(),
-                        curveState?.saved,
-                        curveState?.session?.id?.takeIf {
-                            curveState.status in
-                                setOf(
-                                    LiveCurveStatus.CALCULATING,
-                                    LiveCurveStatus.PENDING,
-                                    LiveCurveStatus.RETRYING,
-                                )
-                        },
+                        completedCurve,
+                        controller?.activeAutomaticSession()
+                            ?: curveState?.session?.id?.takeIf {
+                                curveState.status in
+                                    setOf(
+                                        LiveCurveStatus.CALCULATING,
+                                        LiveCurveStatus.PENDING,
+                                        LiveCurveStatus.RETRYING,
+                                    )
+                            },
                     )
                     // Continue through the outer canonical/stop checks, never a Job-internal loop.
                     if (controller?.shouldWaitAfterTurn() == false) continue

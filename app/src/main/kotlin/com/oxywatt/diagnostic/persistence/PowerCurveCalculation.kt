@@ -22,6 +22,12 @@ class PowerCurveCalculation(
     companion object {
         const val REAL = "REAL_KAROO_DIAGNOSTIC:v1"
 
+        internal fun supportsRealProvenance(session: SessionSnapshot): Boolean =
+            session.source.adapterId == "karoo" &&
+                session.source.adapterVersion == "1.1.9" &&
+                session.normalizationVersion == "karoo-normalization-v1" &&
+                session.policy == LifecyclePolicy("karoo-diagnostic-silence-v1", 5_000_000_000)
+
         fun slot(id: UUID) =
             AnalysisSlot(id, "observed-power-curve", "synthetic-canonical-power-hold-v1-budget-v1")
 
@@ -31,6 +37,12 @@ class PowerCurveCalculation(
 
     fun beginReal(id: UUID, codeVersion: String, cancelled: () -> Boolean = { false }): Job =
         Job(id, REAL, codeVersion, true, cancelled)
+
+    internal fun beginAutomatic(
+        intent: AutomaticCurveRequest,
+        codeVersion: String,
+        cancelled: () -> Boolean,
+    ): Job = Job(intent.session, REAL, codeVersion, true, cancelled, automatic = intent)
 
     internal fun prepareFit(id: UUID, codeVersion: String): PreparedPowerCompletion {
         val job = Job(id, FitSource.MANIFEST, codeVersion, false, { false }, true)
@@ -78,8 +90,9 @@ class PowerCurveCalculation(
         val live: Boolean,
         private val cancelled: () -> Boolean,
         private val fit: Boolean = false,
+        private val automatic: AutomaticCurveRequest? = null,
     ) {
-        val revision = inputs.state().revision
+        val revision = automatic?.revision ?: inputs.state().revision
         private var session: SessionSnapshot? = null
         private var first = 0L
         private var last = 0L
@@ -90,7 +103,7 @@ class PowerCurveCalculation(
         private var acquisition: String? = null
         private var acquisitionHash: String? = null
         private var provenance: AnalysisProvenance? = null
-        private val requestId = UUID.randomUUID()
+        private val requestId = automatic?.request ?: UUID.randomUUID()
         private var generation: Long? = null
         private var phase = 0
         private var cursor = Cursor()
@@ -253,18 +266,12 @@ class PowerCurveCalculation(
                                     s.origin == SessionOrigin.OBSERVED_START &&
                                     s.ambiguityGroupId == null
                             )
-                            require(
-                                s.policy ==
-                                    LifecyclePolicy("karoo-diagnostic-silence-v1", 5_000_000_000)
-                            )
-                            require(
-                                s.source.adapterId == "karoo" &&
-                                    s.source.adapterVersion == "1.1.9" &&
-                                    s.normalizationVersion == "karoo-normalization-v1"
-                            )
+                            require(supportsRealProvenance(s))
                         }
                         if (fit) FitSource.requireSession(s)
                         inputHash = hash.finish()
+                        val original =
+                            automatic?.let(analyses::automaticRun)?.provenance?.let(::JSONObject)
                         provenance =
                             AnalysisProvenance(
                                 inputHash,
@@ -275,8 +282,9 @@ class PowerCurveCalculation(
                                 "power-replay-work-v2:16384:100000000:${s.policy.version}:${s.policy.channelSilenceNanos}",
                                 "not-applicable-v1",
                                 "not-applicable-v1",
-                                Instant.now(),
-                                codeVersion,
+                                original?.let { Instant.parse(it.getString("requestedAt")) }
+                                    ?: Instant.now(),
+                                original?.getString("codeVersion") ?: codeVersion,
                             )
                         cursor = Cursor()
                         timing?.mark(CurveMark.HASHED)
@@ -314,6 +322,19 @@ class PowerCurveCalculation(
                             }
                         } else if (cursor.exhausted) {
                             check(replay.session == session)
+                            val snapshot = engine.snapshot()
+                            if (
+                                automatic != null && snapshot.durations.none { it.record != null }
+                            ) {
+                                finish(
+                                    AnalysisTerminal(
+                                        AnalysisStatus.UNAVAILABLE,
+                                        Instant.now(),
+                                        reason = "INSUFFICIENT_POWER_COVERAGE",
+                                    )
+                                )
+                                return
+                            }
                             finish(
                                 AnalysisTerminal(
                                     AnalysisStatus.AVAILABLE,
@@ -321,7 +342,7 @@ class PowerCurveCalculation(
                                     curve =
                                         StoredPowerCurve(
                                             session!!,
-                                            engine.snapshot(),
+                                            snapshot,
                                             revision,
                                             first,
                                             last,
@@ -337,6 +358,12 @@ class PowerCurveCalculation(
                             )
                         }
                     } catch (failure: Exception) {
+                        if (
+                            automatic != null &&
+                                (failure is CancellationException ||
+                                    failure is android.database.sqlite.SQLiteException)
+                        )
+                            throw failure
                         fail(
                             if (failure is CancellationException) "CANCELLED"
                             else "INVALID_OR_UNSUPPORTED_POWER_REPLAY"

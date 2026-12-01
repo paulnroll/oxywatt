@@ -64,3 +64,23 @@ interval that accounts for small-sample uncertainty. Report inconclusive
 when coverage, comparability or precision is insufficient. A resolved
 difference is a change in observed HR at 150 W. Attribution would require
 further evidence. See [repeatability and agreement](https://www-users.york.ac.uk/~mb55/meas/ba.htm).
+
+### Offline FIT checker
+
+With fitdecode 0.11.0 available, run the checker from the repository root.
+Pass the marked hold start and exclusive end as whole seconds from the
+first FIT timer event. For example, a hold beginning 10 minutes after
+timer start and lasting seven minutes uses `600 1020`.
+
+```sh
+python tools/check_training_response_visit.py /path/to/private.fit 600 1020
+```
+
+The checker reads a completed cycling FIT through the same strict
+decoder and completion checks as the offline FIT history exporter.
+It emits one local JSON result without writing archived observations.
+`PASS_SIGNAL_ONLY` means the first eligible block and its lead-in fit
+inside the marked hold. Verify the visit context and protocol separately
+before including it in the pilot. Treat the output as an independent
+offline check. Exact agreement with the saved app result on a pilot FIT
+remains to be verified.

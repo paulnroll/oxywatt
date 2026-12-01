@@ -23,6 +23,7 @@ data class AnalysisProvenance(
     val trendVersion: String,
     val requestedAt: Instant,
     val codeVersion: String,
+    val inputRevision: Long? = null,
 ) {
     internal fun encode(): String {
         val fields =
@@ -42,6 +43,7 @@ data class AnalysisProvenance(
             .put("codeVersion", codeVersion)
             .put("fields", org.json.JSONArray(fields))
             .put("requestedAt", requestedAt.toString())
+            .apply { inputRevision?.let { put("inputRevision", it) } }
             .toString()
     }
 }

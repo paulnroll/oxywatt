@@ -58,3 +58,117 @@ Specification/publication only is authorized; named execution awaits owner appro
 [Task/evidence](../evidence/t08a2-comparable-observations/README.md): The executed qualification review retains model_not_approved. Observation repeatability without CPET can evaluate a descriptive signal; VO₂max-change validity still requires independently repeated cycling gas references with target/maximum status, uncertainty and timing. Neither A nor B is selected.
 
 Real-data/scientific admission remains blocked; N, qualification thresholds, meaningful change, baseline horizon and smoothing remain unresolved without defaults. T05b O1–O5, T02c/T03e/parent T04 and T08b/c remain open. No new framework, storage, manifests or UI.
+
+## First pass on existing workouts
+
+The first practical question is whether the same rider produces different
+power at comparable heart rates across existing workouts. Use a single
+rider and power source, with indoor and outdoor sessions in separate groups.
+Use already recorded power and HR with known time alignment. Report whether
+the input offers enough comparable sessions before estimating a trend.
+Reuse the qualified-segment and common-support approach in
+[T08a1](../spdd/tasks/t08a1-power-hr-trend.md).
+
+1. Inventory session coverage for paired power and HR, timing, pauses and
+   known context. Record which sessions can contribute and why others cannot.
+2. Select comparable steady efforts using coverage, segment stability,
+   HR lag, drift and common heart-rate support. Fix selection and the
+   reference HR from support before inspecting the direction of power change.
+   Keep the same rules across workouts and avoid HR extrapolation.
+3. Produce one power observation in watts per qualifying ride at the
+   common HR reference. Show dated observations, same-context repeat
+   differences, and change versus earlier rides. Treat each ride as the
+   unit of replication. Report support, refusals and whether conclusions
+   depend on one ride or a narrow HR range.
+4. Proceed from coverage to a descriptive comparison only if comparable
+   rides have joint support. Record a coverage finding otherwise. Use
+   repeated cycling CPET references for any later claim about measured
+   VO₂max change.
+
+This is an offline exploratory analysis. Raw workouts, identifiers and ride
+dates stay outside Git. Execution requires an agreed existing ride source;
+the Karoo trial preparation and its private read-back are separate.
+
+### Existing Karoo snapshot screening
+
+The owner authorized use of existing workouts. A read-only screen of the
+integrity-checked local snapshot found seven locally ended Karoo sessions and
+one interrupted FIT import. Six of seven Karoo sessions had both power and HR
+receipts. One Karoo ride supplied all 11 passing windows. The FIT import
+provided 37 jointly covered candidate windows, all excluded by the stability
+screen. The other Karoo sessions provided one covered but unstable window in
+total. There is only one contributing ride, so between-ride common support,
+repeatability and change remain unestimated.
+
+The exploratory screen used disjoint three-minute windows starting with the
+first power bucket in each recording segment, local elapsed one-second buckets
+with the last metric receipt per bucket, at least 90% simultaneous present
+power and HR buckets, power coefficient of variation at most 18%, and at
+most 5 bpm difference between the two HR sample halves. Missing values were
+left absent. These screening choices are provisional. No HR lag correction,
+context matching, sensitivity sweep or physiological estimate was run.
+The local analysis script and ride-level report are retained with the
+private evidence outside Git.
+
+### Local FIT archive comparison
+
+With owner permission, screened the existing activity export and local FIT
+files using fitdecode 0.11.0. Byte-identical files were deduplicated after
+decompression. From 20 cycling FIT records with simultaneous power and HR,
+11 were classified as indoor by virtual ride or FIT subtype and nine as
+outdoor by GPS. Another 27 cycling FIT files had no simultaneous power and
+HR. Re-encoded duplicates and matching power meter, calibration and
+environment across rides were not verified.
+
+The exploratory screen reused the 90% joint coverage, 18% power CV and 5 bpm
+drift rules, grouping FIT records by timestamp and splitting at timer stops
+and gaps over five seconds. Tested disjoint 2-, 3- and 4-minute windows.
+Within each cohort and duration, chose an integer HR reference by maximizing
+the number of rides with support within 2 bpm, with ties favoring proximity
+to window HR. Combined matching windows using the median power per ride,
+then compared medians of the earliest and latest equal-sized ride groups.
+
+The 3-minute indoor analysis retained 95 windows across ten rides and six
+rides within 2 bpm of 139 bpm. The later minus earlier median difference
+was -17.0 W, with an 18.0 W median absolute difference between consecutive
+matching rides. At the same HR, the 2-minute result was -6.3 W across six
+rides, and 4-minute support shrank to three rides. When selecting HR
+separately by duration, the 2-minute comparison instead gave +14.4 W at
+155 bpm. The outdoor three-minute comparison matched only two rides.
+These results do not establish a stable direction of change. HR lag,
+sensor calibration, environmental effects and repeated CPET references
+were not assessed. Files and detailed results remain outside Git.
+
+### Repeat-load comparison within the indoor FIT export
+
+All 11 indoor FITs recorded Zwift device metadata. None identified a
+physical trainer or power meter in a way that established its identity
+across rides. The equipment-matched comparison therefore had zero
+verified rides. This does not establish that the rider changed equipment.
+
+For an additional descriptive check, scanned 3-minute windows at
+30-second steps using the existing joint coverage, power CV and HR drift
+rules. Required average power within 3 W of the target and the preceding
+2 minutes to have 90% paired coverage and average power within 10 W of
+the same target, with no timer stop across the five minutes. Used the
+first qualifying window per ride. At 150 W, four rides qualified and
+the difference between the lowest and highest mean HR was 8 bpm.
+The corresponding spans were 31.1 bpm across three rides at 125 W and
+28.7 bpm across six rides at 175 W. No ride qualified at 200 or 225 W
+under this screen. These are descriptive ranges across historical rides
+with unknown equipment and conditions. They do not establish measurement
+error, a training trend, or a change in VO₂max. The 150 W blocks are the
+closest match in this exploratory screen and provide a concrete candidate
+for further comparison with confirmed equipment and context.
+
+The owner confirmed that the Zwift rides used the same trainer and power
+source. For the four 150 W rides, the later two had higher mean block HR
+than the earlier two. The later-minus-earlier difference was 5.3 bpm using
+the first qualifying block per ride, 7.3 bpm using the median of qualifying
+blocks, and 6.4 bpm using the last block. Per-ride median block powers
+spanned 148.5–149.6 W. Overlapping blocks are sensitivity observations,
+with four rides as the units of comparison. The direction is consistent
+across these block choices. Ride conditions and calibration were not
+independently verified. The historical comparison establishes higher
+observed HR at comparable power in this small series. It does not
+identify a cause or quantify VO₂max change.

@@ -160,6 +160,18 @@ class InputRepository(
                 if (it.moveToFirst()) CollectorCodec.session(JSONObject(it.getString(0))) else null
             }
 
+    internal fun sessionAcquisition(id: UUID): JSONObject? =
+        helper.readableDatabase
+            .rawQuery(
+                "SELECT batches.document FROM observations JOIN batches ON batches.id=observations.batch " +
+                    "WHERE observations.session=? ORDER BY observations.position LIMIT 1",
+                arrayOf(id.toString()),
+            )
+            .use { cursor ->
+                if (!cursor.moveToFirst()) null
+                else CollectorCodec.acquisition(JSONObject(cursor.getString(0)))?.let(::JSONObject)
+            }
+
     fun batchMetadata(id: UUID): StoredBatchMetadata? =
         helper.readableDatabase
             .rawQuery("SELECT document FROM batches WHERE id=?", arrayOf(id.toString()))

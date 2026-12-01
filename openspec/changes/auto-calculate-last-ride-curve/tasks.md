@@ -73,3 +73,24 @@ env -u OXYWATT_PRIVATE_FIT_REPLAY_DIR ./gradlew \
 npm run spec:check
 git diff --check
 ```
+
+## 2026-12-01 extended synthetic verification
+
+Baseline `fa130fb` is the merge of PR #68. The owner deferred the physical ride
+to the combined Karoo test session and authorized further simulation. The
+additional tests use the live coordinator, analysis worker and native SQLite
+on Robolectric.
+
+| Case | Observation |
+| --- | --- |
+| Long variable ride (AC03/AC04) | A 3,700 s ride at 1 Hz with a 1,200 s interval at 300 W and the remainder at 100 W produced no generation during recording and no admission loss. The automatic result used the committed end revision and matched the independent plateau calculation for all nine durations. The 1,800 s and 3,600 s maxima were 233.33 W and 166.67 W, respectively. |
+| Backlog after restart (AC02/AC03) | Reopening with 24 durable requests before dispatch produced one generation per UUID in committed end order. The 20-session display bound did not limit dispatch. Last Ride showed the exact newest UUID and its own saved curve. |
+
+The merged application code was exercised without production code changes.
+Installation, real sensor delivery, native save and device runtime remain
+outside this synthetic run.
+
+The focused `LivePowerCurveTest` and `LiveCurveRuntimeTest` suites passed
+128 executions in debug and 128 in preview, with zero failures or skips.
+Both new cases passed on API 32 and 34 in each variant. Spotless, strict
+OpenSpec validation and whitespace checks passed.

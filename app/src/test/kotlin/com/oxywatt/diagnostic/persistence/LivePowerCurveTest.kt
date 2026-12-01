@@ -449,6 +449,87 @@ class LivePowerCurveTest {
     }
 
     @Test
+    fun `extended automatic simulation saves hour long windows from a variable ride`() {
+        val n = name()
+        val owner = owner(n, automaticCurves = true)
+        val inputs = workerInputs.last()
+        AnalysisRepository(context, n).use { results ->
+            val worker = LiveCurveController(inputs, results, owner, "test", { now })
+            offer(owner, InputPayload.Recording(RecordingState.RECORDING))
+            owner.pump(true)
+            val session = inputs.checkpoint()!!.latestSession!!.id
+            val slot = PowerCurveCalculation.realSlot(session)
+            repeat(3_700) { second ->
+                val watts = if (second in 1_000 until 2_200) 300.0 else 100.0
+                offer(owner, InputPayload.MetricReading(Metric.POWER_W, watts))
+                now += 1_000_000_000
+                if (second % 5 == 4) {
+                    owner.pump()
+                    worker.pump()
+                }
+            }
+            assertEquals(0L, owner.snapshot().loss)
+            assertNull(results.newest(slot))
+
+            offer(owner, InputPayload.Recording(RecordingState.IDLE))
+            owner.pump(true)
+            val endRevision = inputs.state().revision
+            for (turn in 1..20_000) {
+                if (worker.lastRide().curve.status == LiveCurveStatus.SAVED) break
+                worker.pump()
+            }
+            val saved = checkNotNull(results.current(slot))
+            val curve = saved.terminal!!.curve!!
+            assertEquals(session, worker.lastRide().target!!.id)
+            assertEquals(endRevision, curve.revision)
+            assertEquals(9, curve.snapshot.durations.size)
+            curve.snapshot.durations.forEach { duration ->
+                // The optimum contains as much of the 1,200-second high plateau as fits.
+                val secondsAtHighPower = minOf(duration.durationSeconds, 1_200)
+                val expected = 100.0 + 200.0 * secondsAtHighPower / duration.durationSeconds
+                assertEquals(expected, duration.record!!.meanWatts, 1e-8)
+            }
+            assertNull(results.pendingAutomatic())
+            assertNull(results.run(saved.generation + 1))
+        }
+    }
+
+    @Test
+    fun `extended automatic simulation drains more rides than the Last Ride page after restart`() {
+        val n = name()
+        val ids =
+            InputRepository(context, n, acquisition = metadata(), automaticCurves = true).use {
+                rides(it, 24)
+            }
+        val owner = owner(n)
+        val inputs = workerInputs.last()
+        AnalysisRepository(context, n).use { results ->
+            val worker = LiveCurveController(inputs, results, owner, "restart", { now })
+            for (turn in 1..3_000) {
+                if (results.pendingAutomatic() == null) break
+                worker.pump()
+            }
+            repeat(30) { worker.pump() }
+
+            assertNull(results.pendingAutomatic())
+            assertEquals(20, worker.sessions().cards.size)
+            assertTrue(worker.sessions().truncated)
+            assertEquals(ids.last(), worker.lastRide().target!!.id)
+            assertEquals(ids.last(), worker.lastRide().curve.saved!!.slot.session)
+            ids.forEachIndexed { index, session ->
+                val run = checkNotNull(results.current(PowerCurveCalculation.realSlot(session)))
+                assertEquals(index + 1L, run.generation)
+                assertEquals(
+                    100.0 + index * 50,
+                    run.terminal!!.curve!!.snapshot.durations.first().record!!.meanWatts,
+                    1e-8,
+                )
+            }
+            assertNull(results.run(ids.size + 1L))
+        }
+    }
+
+    @Test
     fun `LR01 and LR02 last ride uses bounded receipt order and reports an empty page`() {
         val n = name()
         InputRepository(context, n, acquisition = metadata()).use { inputs ->
